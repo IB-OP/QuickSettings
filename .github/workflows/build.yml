@@ -1,4 +1,4 @@
-name: Build Release APK
+name: Build APK
 
 on:
   push:
@@ -28,15 +28,14 @@ jobs:
         fi
         chmod +x gradlew
 
-    - name: Build Release APK
-      env:
-        STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      run: ./gradlew assembleRelease --no-daemon -Djava.awt.headless=true -x test
+    - name: Create debug keystore
+      run: keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug"
 
-    - name: Upload Release APK
+    - name: Build APK
+      run: ./gradlew assembleDebug --no-daemon -Djava.awt.headless=true
+
+    - name: Upload APK
       uses: actions/upload-artifact@v4
       with:
-        name: app-release
-        path: app/build/outputs/apk/release/*.apk
+        name: quicksettings-pixel
+        path: app/build/outputs/apk/debug/*.apk

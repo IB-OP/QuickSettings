@@ -899,6 +899,7 @@ object PanelPreferences {
     private const val KEY_ENABLE_QQS_HORIZONTAL_SCROLL = "enable_qqs_horizontal_scroll"
     private const val KEY_EXPERIMENTAL_ADVANCED_EDIT_MODE = "experimental_advanced_edit_mode"
     private const val KEY_TILE_CELL_SPANS = "tile_cell_spans"
+    private const val PIXEL_DEFAULT_CELL_SPANS = """{"wifi":{"c":2,"r":1},"bluetooth":{"c":2,"r":1},"dnd":{"c":2,"r":1},"location":{"c":2,"r":1}}"""
     private const val KEY_LARGE_TILE_STYLES = "large_tile_styles"
     private const val KEY_GLOBAL_TILE_STYLE = "global_tile_style"
     private const val KEY_TILE_CUSTOM_SHAPES = "tile_custom_shapes"
@@ -3858,7 +3859,7 @@ object PanelPreferences {
     private val _clearAllFabSize = MutableStateFlow(64)
     val clearAllFabSize: StateFlow<Int> = _clearAllFabSize.asStateFlow()
 
-    private val _enabledTileShapeId = MutableStateFlow("circle")
+    private val _enabledTileShapeId = MutableStateFlow("squircle")
     val enabledTileShapeId: StateFlow<String> = _enabledTileShapeId.asStateFlow()
 
     private val _disabledTileShapeId = MutableStateFlow("circle")
@@ -3879,7 +3880,7 @@ object PanelPreferences {
     private val _complicationArcThicknessDp = MutableStateFlow(4.0f)
     val complicationArcThicknessDp: StateFlow<Float> = _complicationArcThicknessDp.asStateFlow()
 
-    private val _enabledTileShape = MutableStateFlow(TileShape.CIRCLE)
+    private val _enabledTileShape = MutableStateFlow(TileShape.SQUIRCLE)
     val enabledTileShape: StateFlow<TileShape> = _enabledTileShape.asStateFlow()
 
     private val _disabledTileShape = MutableStateFlow(TileShape.CIRCLE)
@@ -3888,7 +3889,7 @@ object PanelPreferences {
     private val _tileShape = _enabledTileShape
     val tileShape: StateFlow<TileShape> = _tileShape.asStateFlow()
 
-    private val _activeSquareShape = MutableStateFlow(false)
+    private val _activeSquareShape = MutableStateFlow(true)
     val activeSquareShape: StateFlow<Boolean> = _activeSquareShape.asStateFlow()
 
     private val _tileOutlineEnabled = MutableStateFlow(false)
@@ -4113,7 +4114,7 @@ object PanelPreferences {
         _clearAllIconSize.value = prefs.getInt(KEY_CLEAR_ALL_ICON_SIZE, 24)
         _enableQqsHorizontalScroll.value = prefs.getBoolean(KEY_ENABLE_QQS_HORIZONTAL_SCROLL, false)
         _experimentalAdvancedEditMode.value = prefs.getBoolean(KEY_EXPERIMENTAL_ADVANCED_EDIT_MODE, false)
-        _tileCellSpans.value = parseTileCellSpansJson(getSafeString(prefs, KEY_TILE_CELL_SPANS, null))
+        _tileCellSpans.value = parseTileCellSpansJson(getSafeString(prefs, KEY_TILE_CELL_SPANS, null) ?: PIXEL_DEFAULT_CELL_SPANS)
         _largeTileStyles.value = parseLargeTileStylesJson(getSafeString(prefs, KEY_LARGE_TILE_STYLES, null))
         _globalTileStyle.value = parseSingleLargeTileStyleJson(getSafeString(prefs, KEY_GLOBAL_TILE_STYLE, null))
         _tileCustomShapes.value = parseTileCustomShapesJson(getSafeString(prefs, KEY_TILE_CUSTOM_SHAPES, null))
@@ -4229,7 +4230,8 @@ object PanelPreferences {
         } else {
             val legacySquare = prefs.getBoolean(KEY_ACTIVE_SQUARE_SHAPE, false)
             _activeSquareShape.value = legacySquare
-            val shape = if (legacySquare) TileShape.SQUIRCLE else TileShape.CIRCLE
+            val shape = TileShape.SQUIRCLE
+            _activeSquareShape.value = true
             _enabledTileShape.value = shape
             _enabledTileShapeId.value = shape.id
         }
@@ -4369,7 +4371,7 @@ object PanelPreferences {
         val resolvedGlassMode = if (savedGlassModeRaw != null) {
             GlassBackdropMode.fromId(savedGlassModeRaw)
         } else {
-            val legacyBlur = prefs.getBoolean(KEY_ENABLE_CONTAINER_BLUR, false)
+            val legacyBlur = prefs.getBoolean(KEY_ENABLE_CONTAINER_BLUR, true)
             val legacyRefraction = prefs.getBoolean(KEY_ENABLE_GLASS_REFRACTION, false)
             when {
                 !legacyBlur -> GlassBackdropMode.OFF
@@ -4382,7 +4384,7 @@ object PanelPreferences {
         _enableGlassRefraction.value = resolvedGlassMode == GlassBackdropMode.LIQUID
         _blurOnlyBehindQsCard.value = prefs.getBoolean(KEY_BLUR_ONLY_BEHIND_QS_CARD, false)
         _enableNotificationBlur.value = prefs.getBoolean(KEY_ENABLE_NOTIFICATION_BLUR, true)
-        _containerBlurRadiusDp.value = prefs.getFloat(KEY_CONTAINER_BLUR_SENSITIVITY_DP, 24f).coerceIn(0f, 60f)
+        _containerBlurRadiusDp.value = prefs.getFloat(KEY_CONTAINER_BLUR_SENSITIVITY_DP, 34f).coerceIn(0f, 60f)
         val defaultTransparency = if (resolvedGlassMode != GlassBackdropMode.OFF && isGlassBackdropSupported()) 0.40f else 0f
         val legacyTransparency = prefs.getFloat(KEY_CONTAINER_BLUR_TRANSPARENCY, defaultTransparency).coerceIn(0f, 1f)
         val resolvedQsTransparency = prefs.getFloat(KEY_QS_BLUR_TRANSPARENCY, legacyTransparency).coerceIn(0f, 1f)
@@ -5278,13 +5280,13 @@ object PanelPreferences {
             val styleEnabledKey = getStyleKey(KEY_ENABLED_TILE_SHAPE, style)
             val fallbackEnabled = getSafeString(prefs, KEY_ENABLED_TILE_SHAPE, null)
                 ?: getSafeString(prefs, KEY_TILE_SHAPE, null)
-                ?: "circle"
+                ?: "squircle"
             if (prefs.contains(styleEnabledKey)) {
                 getSafeString(prefs, styleEnabledKey, fallbackEnabled) ?: fallbackEnabled
             } else {
                 fallbackEnabled
             }
-        } else "circle"
+        } else "squircle"
         val targetDisabledShapeId = if (isInitialized) readStyleString(KEY_DISABLED_TILE_SHAPE, "circle") else "circle"
         val targetTileOutline = if (isInitialized) readStyleBool(KEY_TILE_OUTLINE_ENABLED, defaultTileOutline) else defaultTileOutline
         val targetTileOutlineThickness = readStyleFloat(KEY_TILE_OUTLINE_THICKNESS, 1.2f).coerceIn(0.5f, 6.0f)
@@ -5322,7 +5324,7 @@ object PanelPreferences {
         val targetClearAllIconSize = if (isInitialized) readStyleInt(KEY_CLEAR_ALL_ICON_SIZE, 24) else 24
         val targetEnableQqsHorizontalScroll = if (isInitialized) readStyleBool(KEY_ENABLE_QQS_HORIZONTAL_SCROLL, false) else false
         val targetExperimentalAdvancedEditMode = if (isInitialized) readStyleBool(KEY_EXPERIMENTAL_ADVANCED_EDIT_MODE, false) else false
-        val targetTileCellSpansRaw = if (isInitialized) readStyleString(KEY_TILE_CELL_SPANS, "{}") else "{}"
+        val targetTileCellSpansRaw = if (isInitialized) readStyleString(KEY_TILE_CELL_SPANS, PIXEL_DEFAULT_CELL_SPANS) else PIXEL_DEFAULT_CELL_SPANS
         val targetTileCellSpans = parseTileCellSpansJson(targetTileCellSpansRaw)
         val targetLargeTileStyles = parseLargeTileStylesJson(if (isInitialized) readStyleString(KEY_LARGE_TILE_STYLES, "{}") else "{}")
         val targetGlobalTileStyle = parseSingleLargeTileStyleJson(if (isInitialized) readStyleString(KEY_GLOBAL_TILE_STYLE, "{}") else "{}")
