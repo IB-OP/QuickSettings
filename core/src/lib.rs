@@ -61,7 +61,18 @@ pub fn tile_rect(i: usize) -> R {
     R { x: 16.0 + c as f32 * (col + 8.0), y: 192.0 + row as f32 * 72.0, w: col * span as f32 + 8.0 * (span - 1) as f32, h: 64.0 }
 }
 
-struct Theme { scrim: Color, text: Color, off: Color, accent: Color, on: Color, chip: Color, chip_fg: Color }
+struct Theme { scrim: Color, text: Color, off: Color, accent: Color, on: Color, chip: Color, chip_fg: Color, media: [u32; 3], button: Color }
+
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let ch = |s: u32| (((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t).round() as u32;
+    ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+
+/// Relative luminance, 0 (black) to 1 (white).
+fn luminance(c: u32) -> f32 {
+    let ch = |s: u32| (((c >> s) & 255) as f32 / 255.0).powf(2.2);
+    0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+}
 
 fn rgb(c: u32, a: u8) -> Color { Color::from_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, a) }
 
@@ -175,16 +186,16 @@ impl Panel {
     }
 
     fn theme(&self) -> Theme {
-        let custom = self.accent & 0x00ff_ffff;
-        if self.dark {
-            let a = if self.accent != 0 { custom } else { 0xcfbdfe };
-            Theme { scrim: rgb(0x16121c, if self.blur { 190 } else { 245 }), text: rgb(0xf1ecf7, 255), off: rgb(0xffffff, 30),
-                accent: rgb(a, 255), on: rgb(0x1f1238, 255), chip: rgb(0x3a2a68, 255), chip_fg: rgb(0xffffff, 255) }
+        let a = if self.accent != 0 { self.accent & 0x00ff_ffff } else if self.dark { 0xcfbdfe } else { 0x5e4b96 };
+        let ink = 0x1f1a26;
+        let on = if luminance(a) > 0.36 { ink } else { 0xffffff };
+        let (scrim, text, off) = if self.dark {
+            (rgb(0x16121c, if self.blur { 190 } else { 245 }), rgb(0xf1ecf7, 255), rgb(0xffffff, 30))
         } else {
-            let a = if self.accent != 0 { custom } else { 0x5e4b96 };
-            Theme { scrim: rgb(0xe4d5e6, if self.blur { 180 } else { 245 }), text: rgb(0x1f1a26, 255), off: rgb(0xffffff, 170),
-                accent: rgb(a, 255), on: rgb(0xffffff, 255), chip: rgb(0xd9ccff, 255), chip_fg: rgb(0x1f1a26, 255) }
-        }
+            (rgb(0xe4d5e6, if self.blur { 180 } else { 245 }), rgb(ink, 255), rgb(0xffffff, 170))
+        };
+        Theme { scrim, text, off, accent: rgb(a, 255), on: rgb(on, 255), chip: rgb(mix(a, 0xffffff, 0.72), 255), chip_fg: rgb(ink, 255),
+            media: [mix(a, 0, 0.72), mix(a, 0, 0.45), mix(a, 0, 0.15)], button: rgb(mix(a, 0xffffff, 0.65), 255) }
     }
 
     /// `pm` covers the whole screen; `s` is pixels per dp.
@@ -241,10 +252,10 @@ impl Panel {
         c.icon("M3 17v4h4L18 10l-4-4zM15 5l4 4 2-2-4-4z", 350.0, 483.0, 18.0, t.text, true);
 
         // media card
-        c.gradient(MEDIA, 26.0, &[0x123b3a, 0x1f5a55, 0x8a5a72]);
+        c.gradient(MEDIA, 26.0, &t.media);
         let white = rgb(0xffffff, 255);
-        let mint = rgb(0x6ff0da, 255);
-        let ink = rgb(0x04302a, 255);
+        let mint = t.button;
+        let ink = t.chip_fg;
         c.rrect(R { x: 278.0, y: 526.0, w: 80.0, h: 20.0 }, [10.0; 4], mint);
         c.text("This phone", 287.0, 540.0, 11.0, ink, true, 70.0);
         let title = if self.text[4].is_empty() { "Nothing playing" } else { &self.text[4] };

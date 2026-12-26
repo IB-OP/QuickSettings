@@ -35,7 +35,7 @@ final class PanelView extends View {
         int a = Native.longPress(engine);
         if (a >= 30 && a < 42) {
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-            if (controls.longPress(a - 30)) closeSoon();
+            if (PanelView.this.controls.longPress(a - 30)) closeSoon();
         }
     };
     private final Runnable poll = new Runnable() {
@@ -70,8 +70,9 @@ final class PanelView extends View {
         if (engine == 0) return;
         MediaController m = controls.media();
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        int accent = 0;
-        if (Build.VERSION.SDK_INT >= 31) {
+        // 0 means no choice: follow the wallpaper (Android 12+) or the built-in lilac
+        int accent = getContext().getSharedPreferences("panel", Context.MODE_PRIVATE).getInt("accent", 0);
+        if (accent == 0 && Build.VERSION.SDK_INT >= 31) {
             accent = getContext().getColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
         }
         float level = dragging ? Native.brightness(engine) : controls.brightness();

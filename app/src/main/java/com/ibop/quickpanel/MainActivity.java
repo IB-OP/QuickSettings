@@ -1,6 +1,8 @@
 package com.ibop.quickpanel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.Color;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -38,10 +40,38 @@ public class MainActivity extends Activity implements PanelView.Host {
             if (!Shizuku.pingBinder()) Toast.makeText(this, "Start Shizuku first", Toast.LENGTH_LONG).show();
             else Shizuku.requestPermission(1);
         });
+        button("Accent colour", this::pickAccent);
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.addView(setup);
         setContentView(scroll);
+    }
+
+    private void pickAccent() {
+        String[] names = {"Automatic (wallpaper)", "Lilac", "Red", "Blue", "Green", "Orange", "Pink", "Custom hex code"};
+        String[] values = {null, "#5E4B96", "#D60000", "#1565C0", "#2E7D32", "#E65100", "#C2185B"};
+        new AlertDialog.Builder(this).setTitle("Accent colour").setItems(names, (dialog, i) -> {
+            if (i == names.length - 1) typeAccent();
+            else saveAccent(values[i] == null ? 0 : Color.parseColor(values[i]));
+        }).show();
+    }
+
+    private void typeAccent() {
+        EditText input = new EditText(this);
+        input.setHint("#FF6600");
+        input.setSingleLine();
+        new AlertDialog.Builder(this).setTitle("Hex colour").setView(input)
+            .setPositiveButton("Save", (dialog, which) -> {
+                String hex = input.getText().toString().trim().replace("#", "");
+                if (hex.matches("[0-9a-fA-F]{6}")) saveAccent(Color.parseColor("#" + hex));
+                else Toast.makeText(this, "Use six characters, such as #FF6600", Toast.LENGTH_LONG).show();
+            })
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private void saveAccent(int colour) {
+        getSharedPreferences("panel", MODE_PRIVATE).edit().putInt("accent", colour).apply();
+        Toast.makeText(this, "Accent saved. Reopen the panel to see it.", Toast.LENGTH_SHORT).show();
     }
 
     private void button(String label, Runnable action) {
