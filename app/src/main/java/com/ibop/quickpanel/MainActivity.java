@@ -34,6 +34,7 @@ public class MainActivity extends Activity implements PanelView.Host {
     private LinearLayout page;
     private ScrollView scroll;
     private int shownDone;
+    private boolean resumed;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -45,7 +46,8 @@ public class MainActivity extends Activity implements PanelView.Host {
     @Override protected void onResume() {
         super.onResume();
         // returning from a settings screen: update the ticks
-        if (!previewing) build(false);
+        if (resumed && !previewing) build(false);
+        resumed = true;
     }
 
     private int dp(float v) { return Math.round(v * density); }
