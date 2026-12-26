@@ -227,7 +227,7 @@ fn luminance(c: u32) -> f32 {
     0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
 }
 
-struct Theme { back: u32, text: u32, dim: u32, off: u32, card: u32, accent: u32, on: u32, chip: u32, chip_fg: u32 }
+struct Theme { back: u32, text: u32, dim: u32, off: u32, card: u32, accent: u32, on: u32, chip: u32, chip_fg: u32, mark: u32 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Drag { Undecided, Brightness, Volume, Scroll, Page, Row(usize), Expand, Close }
@@ -731,12 +731,19 @@ impl Panel {
         let a = 0xff00_0000 | if self.accent != 0 { self.accent & 0x00ff_ffff } else if self.dark { 0xcfbdfe } else { 0x5e4b96 };
         let ink = 0xff1f_1a26;
         let on = if luminance(a) > 0.36 { ink } else { 0xffff_ffff };
+        // white and other very pale accents need grey around them to stay visible
+        let pale = luminance(a) > 0.8;
         let (back, text, off, card) = if self.dark {
             (0xfa14_1119, 0xfff3_eefa, 0x1cff_ffff, 0xff25_202e)
+        } else if pale {
+            (0xfadf_dde3, ink, 0x1700_0000, 0xffef_eef2)
         } else {
             (0xfaec_e2ee, ink, 0xb4ff_ffff, 0xfffd_f9ff)
         };
-        Theme { back, text, dim: alpha(text, 0.68), off, card, accent: a, on, chip: mix(a, 0xffff_ffff, 0.72), chip_fg: ink }
+        let chip = if pale { 0xffe4_e1e8 } else { mix(a, 0xffff_ffff, 0.72) };
+        // for thin things drawn straight on a card
+        let mark = if pale && !self.dark { ink } else { a };
+        Theme { back, text, dim: alpha(text, 0.68), off, card, accent: a, on, chip, chip_fg: ink, mark }
     }
 
     /// Fade and rise for the `k`th group of the entrance animation.
@@ -992,7 +999,7 @@ impl Panel {
         let mut below = q.y + 56.0 + if w.open { w.lines() * 18.0 } else { 18.0 };
         if let Some(p) = w.progress() {
             o.round(r(q.x + 16.0, below + 6.0, 326.0, 5.0), 2.5, alpha(ink, 0.15));
-            o.round(r(q.x + 16.0, below + 6.0, 326.0 * p.min(1.0), 5.0), 2.5, t.accent);
+            o.round(r(q.x + 16.0, below + 6.0, 326.0 * p.min(1.0), 5.0), 2.5, t.mark);
             below += 14.0;
         }
         // the extras are revealed as the card grows
@@ -1007,7 +1014,7 @@ impl Panel {
             for k in 0..n {
                 let bw = (q.w - 24.0) / n as f32;
                 let b = r(q.x + 12.0 + k as f32 * bw + 3.0, q.y + q.h - 42.0, bw - 6.0, 32.0);
-                o.round(b, 16.0, alpha(t.accent, 0.20));
+                o.round(b, 16.0, alpha(t.mark, 0.14));
                 o.text(field(4 + k as i32), b.x + b.w / 2.0, b.y + 21.0, 12.0, ink, true, b.w - 12.0, 1, 1);
             }
             o.alpha = keep;

@@ -5,7 +5,6 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.graphics.*;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
@@ -97,7 +96,7 @@ final class PanelView extends View implements Painter.Source {
         Context c = getContext();
         Snapshot s = new Snapshot();
         s.kind = kind;
-        s.dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        s.dark = Looks.dark(c);
         // 0 means no choice: follow the wallpaper (Android 12+) or the built-in lilac
         s.accent = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getInt("accent", 0);
         if (s.accent == 0 && Build.VERSION.SDK_INT >= 31) {

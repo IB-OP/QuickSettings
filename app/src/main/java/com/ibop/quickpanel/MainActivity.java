@@ -8,7 +8,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -29,7 +28,7 @@ import rikka.shizuku.Shizuku;
 public class MainActivity extends Activity implements PanelView.Host {
     private boolean previewing;
     private boolean dark;
-    private int accent, ink, dim, card, back;
+    private int accent, mark, ink, dim, card, back;
     private float density;
     private LinearLayout page;
     private ScrollView scroll;
@@ -54,7 +53,7 @@ public class MainActivity extends Activity implements PanelView.Host {
     private SharedPreferences prefs() { return getSharedPreferences("panel", MODE_PRIVATE); }
 
     private void colours() {
-        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        dark = Looks.dark(this);
         accent = prefs().getInt("accent", 0);
         if (accent == 0) {
             accent = Build.VERSION.SDK_INT >= 31
@@ -66,13 +65,16 @@ public class MainActivity extends Activity implements PanelView.Host {
         dim = dark ? 0xaaf3eefa : 0xaa1f1a26;
         card = dark ? 0xff221d2b : 0xffffffff;
         back = dark ? 0xff121016 : 0xfff1eaf5;
+        // a very pale accent would vanish on the light screen
+        mark = !dark && luminance(accent) > 0.8 ? ink : accent;
     }
 
-    private int onAccent() {
-        double l = 0.2126 * Math.pow(Color.red(accent) / 255.0, 2.2) + 0.7152 * Math.pow(Color.green(accent) / 255.0, 2.2)
-            + 0.0722 * Math.pow(Color.blue(accent) / 255.0, 2.2);
-        return l > 0.36 ? 0xff1f1a26 : 0xffffffff;
+    private static double luminance(int c) {
+        return 0.2126 * Math.pow(Color.red(c) / 255.0, 2.2) + 0.7152 * Math.pow(Color.green(c) / 255.0, 2.2)
+            + 0.0722 * Math.pow(Color.blue(c) / 255.0, 2.2);
     }
+
+    private int onMark() { return luminance(mark) > 0.36 ? 0xff1f1a26 : 0xffffffff; }
 
     private GradientDrawable shape(int colour, float radius) {
         GradientDrawable d = new GradientDrawable();
@@ -162,6 +164,8 @@ public class MainActivity extends Activity implements PanelView.Host {
         });
 
         section("MAKE IT YOURS");
+        choice("Theme", null, new String[]{"Follow phone", "Light", "Dark"}, prefs().getInt("theme", 0),
+            i -> prefs().edit().putInt("theme", i).apply());
         accents();
         panelStyle();
         if (prefs().getInt("mode", 0) != 2) swipeArea();
@@ -231,7 +235,7 @@ public class MainActivity extends Activity implements PanelView.Host {
     }
 
     private void section(String name) {
-        TextView t = add(page, text(name, 12, accent, true), -1, -2, 24);
+        TextView t = add(page, text(name, 12, mark, true), -1, -2, 24);
         t.setPadding(dp(8), 0, 0, 0);
         t.setLetterSpacing(0.1f);
     }
@@ -256,9 +260,9 @@ public class MainActivity extends Activity implements PanelView.Host {
     /** number 0 is a help entry rather than a step. */
     private void step(int number, String title, String sub, boolean done, Runnable action) {
         LinearLayout row = row();
-        TextView badge = text(done ? "\u2713" : number == 0 ? "?" : String.valueOf(number), 15, done ? onAccent() : ink, true);
+        TextView badge = text(done ? "\u2713" : number == 0 ? "?" : String.valueOf(number), 15, done ? onMark() : ink, true);
         badge.setGravity(Gravity.CENTER);
-        badge.setBackground(shape(done ? accent : dark ? 0x22ffffff : 0x14000000, 19));
+        badge.setBackground(shape(done ? mark : dark ? 0x22ffffff : 0x14000000, 19));
         row.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
         words(row, title, sub);
         row.addView(text("\u203a", 24, dim, false));
@@ -273,7 +277,7 @@ public class MainActivity extends Activity implements PanelView.Host {
         box.addView(text("Accent colour", 16, ink, true));
         LinearLayout swatches = add(box, new LinearLayout(this), -1, -2, 12);
         int saved = prefs().getInt("accent", 0);
-        int[] colours = {0, 0xff5e4b96, 0xffd60000, 0xff1565c0, 0xff2e7d32, 0xffe65100, 0xffc2185b};
+        int[] colours = {0, 0xffffffff, 0xff5e4b96, 0xffd60000, 0xff1565c0, 0xff2e7d32, 0xffe65100, 0xffc2185b};
         for (int i = 0; i <= colours.length; i++) {
             boolean custom = i == colours.length;
             int colour = custom ? 0 : colours[i];
@@ -283,9 +287,10 @@ public class MainActivity extends Activity implements PanelView.Host {
                 for (int c : colours) chosen &= c != saved;
             }
             FrameLayout cell = new FrameLayout(this);
-            TextView dot = text(chosen ? "\u2713" : custom ? "+" : i == 0 ? "A" : "", 14, Color.WHITE, true);
+            TextView dot = text(chosen ? "\u2713" : custom ? "+" : i == 0 ? "A" : "", 14, colour == 0xffffffff ? 0xff1f1a26 : Color.WHITE, true);
             dot.setGravity(Gravity.CENTER);
             GradientDrawable fill = shape(colour != 0 ? colour : 0xff77717f, 17);
+            if (colour == 0xffffffff) fill.setStroke(dp(1), 0xff99949f);
             cell.addView(dot, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
             pressable(dot, fill, custom ? this::typeAccent : () -> saveAccent(colour));
             swatches.addView(cell, new LinearLayout.LayoutParams(0, dp(40), 1));
@@ -311,10 +316,10 @@ public class MainActivity extends Activity implements PanelView.Host {
         LinearLayout pills = add(box, new LinearLayout(this), -1, -2, 10);
         for (int i = 0; i < names.length; i++) {
             boolean on = i == selected;
-            TextView pill = text(names[i], 13, on ? onAccent() : ink, true);
+            TextView pill = text(names[i], 13, on ? onMark() : ink, true);
             pill.setGravity(Gravity.CENTER);
             int value = i;
-            pressable(pill, shape(on ? accent : dark ? 0x22ffffff : 0x14000000, 21), () -> {
+            pressable(pill, shape(on ? mark : dark ? 0x22ffffff : 0x14000000, 21), () -> {
                 picked.accept(value);
                 build(false);
             });
@@ -354,9 +359,23 @@ public class MainActivity extends Activity implements PanelView.Host {
         words(row, "Notification popups", "Floating cards for new notifications");
         Switch toggle = new Switch(this);
         toggle.setChecked(prefs().getBoolean("popups", true));
-        toggle.setOnCheckedChangeListener((b, on) -> prefs().edit().putBoolean("popups", on).apply());
+        toggle.setOnCheckedChangeListener((b, on) -> {
+            prefs().edit().putBoolean("popups", on).apply();
+            // never leave the phone with no popups at all
+            if (!on && SystemPopups.hidden(this)) hideSystemPopups(false);
+        });
         row.addView(toggle);
         add(page, row, -1, -2, 8);
+
+        LinearLayout system = row();
+        system.setBackground(shape(card, 22));
+        words(system, "Hide Android's own popups", "Stops double banners. Needs a one-time permission");
+        Switch hide = new Switch(this);
+        hide.setChecked(SystemPopups.hidden(this));
+        hide.setOnCheckedChangeListener((b, on) -> hideSystemPopups(on));
+        system.addView(hide);
+        add(page, system, -1, -2, 8);
+
         TextView test = add(page, text("Show a test popup", 14, ink, true), -1, dp(48), 8);
         test.setGravity(Gravity.CENTER);
         pressable(test, shape(card, 24), () -> {
@@ -375,6 +394,31 @@ public class MainActivity extends Activity implements PanelView.Host {
             sample.tap = () -> false;
             PanelService.popup(sample);
         });
+    }
+
+    private void hideSystemPopups(boolean hide) {
+        if (hide && !prefs().getBoolean("popups", true)) {
+            Toast.makeText(this, "Turn on Notification popups first", Toast.LENGTH_SHORT).show();
+        } else if (!SystemPopups.setHidden(this, hide)) {
+            explainPermission();
+        }
+        // Shizuku runs the command a moment later
+        page.postDelayed(() -> { if (!previewing) build(false); }, 700);
+    }
+
+    private void explainPermission() {
+        String command = "adb shell pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS";
+        new AlertDialog.Builder(this).setTitle("One-time permission")
+            .setMessage("Android only lets this be changed with a special permission. Give it once, either way:\n\n"
+                + "1. Start the Shizuku app, tap Shizuku under Help here, then flip this switch again.\n\n"
+                + "2. From a computer with USB debugging on, run:\n" + command + "\n\n"
+                + "On Oppo, Realme and OnePlus you may first need to switch on \"Disable permission monitoring\" in Developer options.")
+            .setPositiveButton("Copy command", (d, w) -> {
+                getSystemService(android.content.ClipboardManager.class)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("adb", command));
+                Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("Close", null).show();
     }
 
     private void typeAccent() {

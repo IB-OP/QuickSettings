@@ -175,6 +175,14 @@ fn main() {
     p.set_rows(1, &[1, 2, 3], &[F_SIMPLE | F_HIGHLIGHT, F_SIMPLE, F_SIMPLE]);
     settle(&mut p);
     render(&p, &format!("{dir}/wifi"), &font, &icons);
+    for (name, accent) in [("light", 0), ("white", 0xffff_ffffu32), ("whitedark", 0xffff_ffff)] {
+        let mut q = Panel::default();
+        q.dark = name == "whitedark"; q.accent = accent; q.has_media = true; q.has_ssid = true; q.max_height = 900.0;
+        q.set_state(0b1_0001_0011, true);
+        q.set_rows(0, &[1, 2], &[note, F_DISMISSIBLE | 1 << 8 | F_PROGRESS | 62 << 17 | 2 << 5]);
+        settle(&mut q);
+        render(&q, &format!("{dir}/{name}"), &font, &icons);
+    }
     let mut pop = Panel::default();
     pop.popup = true; pop.dark = true;
     pop.set_rows(0, &[1], &[note]);

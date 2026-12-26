@@ -1,7 +1,6 @@
 package com.ibop.quickpanel;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.Build;
@@ -32,7 +31,7 @@ final class PopupView extends View implements Painter.Source {
         this.owner = owner;
         engine = Native.create();
         Native.popup(engine);
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = Looks.dark(context);
         int accent = context.getSharedPreferences("panel", Context.MODE_PRIVATE).getInt("accent", 0);
         if (accent == 0 && Build.VERSION.SDK_INT >= 31) {
             accent = context.getColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
@@ -55,7 +54,7 @@ final class PopupView extends View implements Painter.Source {
         setTranslationY(-startHeight());
         setAlpha(0);
         animate().translationY(0).alpha(1).setDuration(420).setInterpolator(new PathInterpolator(0.2f, 1.15f, 0.3f, 1f)).start();
-        postDelayed(timeout, 5000);
+        postDelayed(timeout, row.ringing ? 30000 : 5000);
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -121,7 +120,7 @@ final class PopupView extends View implements Painter.Source {
             leave();
         }
         // stays while being read, longer once opened out
-        if (kind >= 2 && !leaving) postDelayed(timeout, Native.get(engine, 2) > 130 ? 10000 : 4000);
+        if (kind >= 2 && !leaving) postDelayed(timeout, row.ringing ? 30000 : Native.get(engine, 2) > 130 ? 10000 : 4000);
         invalidate();
         return true;
     }
