@@ -1,12 +1,13 @@
 use super::Panel;
 use jni::objects::{JByteArray, JByteBuffer, JClass, JString};
-use jni::sys::{jboolean, jfloat, jint, jlong};
+use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong};
 use jni::JNIEnv;
 use tiny_skia::Pixmap;
 
 struct Engine { panel: Panel, pm: Option<Pixmap> }
 
 unsafe fn engine<'a>(h: jlong) -> &'a mut Engine { &mut *(h as *mut Engine) }
+unsafe fn panel<'a>(h: jlong) -> &'a mut Panel { &mut engine(h).panel }
 
 #[no_mangle]
 pub extern "system" fn Java_com_ibop_quickpanel_Native_create(env: JNIEnv, _c: JClass, font: JByteArray) -> jlong {
@@ -23,34 +24,71 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_destroy(_e: JNIEnv, _c: J
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ibop_quickpanel_Native_state(_e: JNIEnv, _c: JClass, h: jlong, mask: jint, brightness: jfloat, playing: jboolean, dark: jboolean, accent: jint, snap: jboolean) {
-    let p = unsafe { &mut engine(h).panel };
+pub extern "system" fn Java_com_ibop_quickpanel_Native_state(_e: JNIEnv, _c: JClass, h: jlong, mask: jint, brightness: jfloat, volume: jfloat, playing: jboolean, media: jboolean, dark: jboolean, accent: jint, max_height: jfloat, snap: jboolean) {
+    let p = unsafe { panel(h) };
     p.set_mask(mask as u32, snap != 0);
     p.brightness = brightness;
+    p.volume = volume;
     p.playing = playing != 0;
+    p.has_media = media != 0;
     p.dark = dark != 0;
     p.accent = accent as u32;
+    p.max_height = max_height;
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_ibop_quickpanel_Native_text(mut env: JNIEnv, _c: JClass, h: jlong, i: jint, s: JString) {
     let Ok(s) = env.get_string(&s) else { return };
-    if let Some(slot) = unsafe { engine(h) }.panel.text.get_mut(i as usize) { *slot = s.into(); }
+    if let Some(slot) = unsafe { panel(h) }.text.get_mut(i as usize) { *slot = s.into(); }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ibop_quickpanel_Native_detail(_e: JNIEnv, _c: JClass, h: jlong, kind: jint, on: jboolean) {
+    let p = unsafe { panel(h) };
+    p.set_detail(kind);
+    p.detail_on = on != 0;
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ibop_quickpanel_Native_rows(_e: JNIEnv, _c: JClass, h: jlong, list: jint, count: jint, highlight: jlong) {
+    unsafe { panel(h) }.set_rows(list as usize, count.max(0) as usize, highlight as u64);
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_ibop_quickpanel_Native_touch(_e: JNIEnv, _c: JClass, h: jlong, kind: jint, x: jfloat, y: jfloat) -> jint {
-    unsafe { engine(h) }.panel.touch(kind, x, y)
+    unsafe { panel(h) }.touch(kind, x, y)
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_ibop_quickpanel_Native_longPress(_e: JNIEnv, _c: JClass, h: jlong) -> jint {
-    unsafe { engine(h) }.panel.long_press()
+    unsafe { panel(h) }.long_press()
 }
 
+/// which: 0 brightness, 1 volume, 2 sheet height, 3 open list, 4 row text colour
 #[no_mangle]
-pub extern "system" fn Java_com_ibop_quickpanel_Native_brightness(_e: JNIEnv, _c: JClass, h: jlong) -> jfloat {
-    unsafe { engine(h) }.panel.brightness
+pub extern "system" fn Java_com_ibop_quickpanel_Native_get(_e: JNIEnv, _c: JClass, h: jlong, which: jint) -> jfloat {
+    let p = unsafe { panel(h) };
+    match which {
+        0 => p.brightness,
+        1 => p.volume,
+        2 => p.height(),
+        3 => p.detail() as f32,
+        _ => p.text_color() as f32,
+    }
+}
+
+/// [clipTop, clipBottom, then row, x, y, highlighted for each visible row]
+#[no_mangle]
+pub extern "system" fn Java_com_ibop_quickpanel_Native_layout(env: JNIEnv, _c: JClass, h: jlong) -> jfloatArray {
+    let p = unsafe { panel(h) };
+    let (top, bottom) = p.list_clip();
+    let mut out = vec![top, bottom];
+    for (i, r) in p.visible_rows() {
+        out.extend([i as f32, r.x, r.y, p.row_highlighted(i) as i32 as f32]);
+    }
+    let Ok(array) = env.new_float_array(out.len() as i32) else { return std::ptr::null_mut() };
+    let _ = env.set_float_array_region(&array, 0, &out);
+    array.into_raw()
 }
 
 /// Draws into a direct RGBA buffer of width*height*4 bytes. Returns true while animating.
@@ -64,14 +102,7 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_render(env: JNIEnv, _c: J
     if e.pm.as_ref().map_or(true, |p| p.width() != w || p.height() != ht) { e.pm = Pixmap::new(w, ht); }
     let Some(pm) = e.pm.as_mut() else { return 0 };
     let moving = e.panel.tick(dt);
-    let s = w as f32 / 390.0;
-    e.panel.draw(pm, s);
+    e.panel.draw(pm, w as f32 / 390.0);
     unsafe { std::ptr::copy_nonoverlapping(pm.data().as_ptr(), ptr, pm.data().len()) };
     moving as jboolean
-}
-
-/// Height of the sheet in dp; it changes when media starts or stops.
-#[no_mangle]
-pub extern "system" fn Java_com_ibop_quickpanel_Native_height(_e: JNIEnv, _c: JClass, h: jlong) -> jfloat {
-    unsafe { engine(h) }.panel.height()
 }

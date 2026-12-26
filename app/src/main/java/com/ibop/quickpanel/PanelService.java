@@ -109,9 +109,9 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         if (closing != null) closing.slideTo(0, () -> { if (panel == closing) removePanel(); });
     }
 
-    @Override public void notifications() {
+    @Override public void lock() {
         removePanel();
-        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+        if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
     }
 
     @Override public void onConfigurationChanged(Configuration config) {

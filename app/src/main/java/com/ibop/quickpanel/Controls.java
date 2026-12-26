@@ -1,6 +1,19 @@
 package com.ibop.quickpanel;
 
+import android.Manifest;
 import android.app.NotificationManager;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.content.res.Configuration;
+import android.media.AudioManager;
+import android.net.wifi.ScanResult;
+import android.nfc.NfcAdapter;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.MediaStore;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import android.bluetooth.BluetoothAdapter;
 import android.content.*;
 import android.content.pm.PackageManager;
@@ -45,9 +58,8 @@ final class Controls {
 
     int mask() {
         int m = 0;
-        WifiManager wifi = c.getApplicationContext().getSystemService(WifiManager.class);
-        if (wifi.isWifiEnabled()) m |= 1;
-        if (global("bluetooth_on") != 0) m |= 1 << 1;
+        if (wifiOn()) m |= 1;
+        if (bluetoothOn()) m |= 1 << 1;
         int filter = c.getSystemService(NotificationManager.class).getCurrentInterruptionFilter();
         if (filter > NotificationManager.INTERRUPTION_FILTER_ALL) m |= 1 << 2;
         if (torchOn) m |= 1 << 4;
@@ -55,8 +67,19 @@ final class Controls {
         if (Settings.System.getInt(c.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, 0) != 0) m |= 1 << 8;
         LocationManager loc = c.getSystemService(LocationManager.class);
         if (loc.isProviderEnabled(LocationManager.GPS_PROVIDER) || loc.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) m |= 1 << 11;
+        if (global("mobile_data") != 0) m |= 1 << 12;
+        if (c.getSystemService(PowerManager.class).isPowerSaveMode()) m |= 1 << 13;
+        if ((c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) m |= 1 << 14;
+        if (c.getSystemService(AudioManager.class).getRingerMode() != AudioManager.RINGER_MODE_NORMAL) m |= 1 << 15;
+        NfcAdapter nfc = NfcAdapter.getDefaultAdapter(c);
+        if (nfc != null && nfc.isEnabled()) m |= 1 << 16;
+        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        if (cm.getRestrictBackgroundStatus() == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED) m |= 1 << 19;
         return m;
     }
+
+    boolean wifiOn() { return c.getApplicationContext().getSystemService(WifiManager.class).isWifiEnabled(); }
+    boolean bluetoothOn() { return global("bluetooth_on") != 0; }
 
     /** Returns true if the panel should close because another screen was opened. */
     boolean tap(int tile) {
@@ -77,6 +100,23 @@ final class Controls {
                 Settings.System.putInt(c.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, on ? 0 : 1);
                 return false;
             case 11: return !shell("cmd location set-location-enabled " + !on) && open(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+            case 12: return !shell("svc data " + (on ? "disable" : "enable")) && longPress(tile);
+            case 13: return !shell("cmd power set-mode " + (on ? 0 : 1)) && longPress(tile);
+            case 14: return !shell("cmd uimode night " + (on ? "no" : "yes")) && longPress(tile);
+            case 15: {
+                AudioManager audio = c.getSystemService(AudioManager.class);
+                // ring, then vibrate, then silent
+                int mode = audio.getRingerMode();
+                int next = mode == AudioManager.RINGER_MODE_NORMAL ? AudioManager.RINGER_MODE_VIBRATE
+                    : mode == AudioManager.RINGER_MODE_VIBRATE ? AudioManager.RINGER_MODE_SILENT : AudioManager.RINGER_MODE_NORMAL;
+                try {
+                    audio.setRingerMode(next);
+                    say(next == AudioManager.RINGER_MODE_NORMAL ? "Ring" : next == AudioManager.RINGER_MODE_VIBRATE ? "Vibrate" : "Silent");
+                } catch (SecurityException e) { return open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS); }
+                return false;
+            }
+            case 16: return !shell("svc nfc " + (on ? "disable" : "enable")) && longPress(tile);
+            case 19: return !shell("cmd netpolicy set restrict-background " + !on) && longPress(tile);
             default: return longPress(tile);
         }
     }
@@ -87,8 +127,116 @@ final class Controls {
             "com.google.android.gms.settings.NEARBY_SHARING", Settings.ACTION_SETTINGS, Settings.ACTION_CAST_SETTINGS,
             AlarmClock.ACTION_SHOW_ALARMS, Settings.ACTION_AIRPLANE_MODE_SETTINGS, Settings.ACTION_DISPLAY_SETTINGS,
             Settings.ACTION_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_LOCATION_SOURCE_SETTINGS,
+            Settings.ACTION_DATA_ROAMING_SETTINGS, Settings.ACTION_BATTERY_SAVER_SETTINGS, Settings.ACTION_DISPLAY_SETTINGS,
+            Settings.ACTION_SOUND_SETTINGS, Settings.ACTION_NFC_SETTINGS, MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA,
+            Settings.ACTION_SECURITY_SETTINGS, Settings.ACTION_DATA_USAGE_SETTINGS,
         };
         return open(actions[tile]);
+    }
+
+    // ---- Wi-Fi and Bluetooth mini lists ----
+
+    boolean granted(String permission) { return c.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
+
+    private static String clean(String ssid) {
+        if (ssid == null || ssid.equals("<unknown ssid>")) return "";
+        return ssid.replaceAll("^\"|\"$", "");
+    }
+
+    /** Name of the connected network. Android only tells apps that hold the location permission. */
+    @SuppressWarnings("deprecation")
+    String wifiName() {
+        WifiInfo info = c.getApplicationContext().getSystemService(WifiManager.class).getConnectionInfo();
+        return info == null || info.getNetworkId() == -1 ? "" : clean(info.getSSID());
+    }
+
+    private Row setup(String title, String sub) {
+        return new Row(title, sub, false, () -> {
+            c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        }, null);
+    }
+
+    @SuppressWarnings("deprecation")
+    void scanWifi() {
+        try { c.getApplicationContext().getSystemService(WifiManager.class).startScan(); } catch (SecurityException ignored) { }
+    }
+
+    List<Row> wifiRows() {
+        List<Row> out = new ArrayList<>();
+        if (!wifiOn()) return out;
+        if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            out.add(setup("Allow location", "Android needs it to list networks"));
+            return out;
+        }
+        String current = wifiName();
+        List<ScanResult> found = new ArrayList<>(c.getApplicationContext().getSystemService(WifiManager.class).getScanResults());
+        found.sort((a, b) -> Integer.compare(b.level, a.level));
+        Set<String> seen = new HashSet<>();
+        for (ScanResult r : found) {
+            String name = r.SSID;
+            if (name == null || name.isEmpty() || !seen.add(name)) continue;
+            boolean connected = name.equals(current);
+            boolean wpa3 = r.capabilities.contains("SAE") && !r.capabilities.contains("PSK");
+            boolean secured = r.capabilities.contains("PSK") || wpa3 || r.capabilities.contains("EAP") || r.capabilities.contains("WEP");
+            String type = !secured ? "open" : wpa3 ? "wpa3" : r.capabilities.contains("PSK") ? "wpa2" : "";
+            String strength = r.level > -55 ? "Strong" : r.level > -70 ? "Good" : "Weak";
+            Row row = new Row(name, (connected ? "Connected" : secured ? "Secured" : "Open") + " \u00b7 " + strength, connected,
+                () -> join(name, type, connected), null);
+            out.add(connected ? 0 : out.size(), row);
+        }
+        if (out.isEmpty()) out.add(new Row("No networks found yet", "Check that location is switched on", false, () -> false, null));
+        return out;
+    }
+
+    private boolean join(String name, String type, boolean connected) {
+        if (connected || type.isEmpty() || !shizukuReady()) return open(Settings.ACTION_WIFI_SETTINGS);
+        if (type.equals("open")) {
+            shell("cmd wifi connect-network " + quote(name) + " open");
+            say("Connecting to " + name);
+            return false;
+        }
+        c.startActivity(new Intent(c, PasswordActivity.class).putExtra("ssid", name).putExtra("type", type)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        return true;
+    }
+
+    /** Safe single quoting for sh: network names are chosen by strangers. */
+    static String quote(String text) { return "'" + text.replace("'", "'\\''") + "'"; }
+
+    List<Row> bluetoothRows() {
+        List<Row> out = new ArrayList<>();
+        if (!bluetoothOn()) return out;
+        if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+            out.add(setup("Allow nearby devices", "Needed to list paired devices"));
+            return out;
+        }
+        BluetoothAdapter adapter = c.getSystemService(BluetoothManager.class).getAdapter();
+        if (adapter == null) return out;
+        for (BluetoothDevice d : adapter.getBondedDevices()) {
+            boolean connected = false;
+            String battery = "";
+            try {
+                connected = (Boolean) BluetoothDevice.class.getMethod("isConnected").invoke(d);
+                int level = (Integer) BluetoothDevice.class.getMethod("getBatteryLevel").invoke(d);
+                if (connected && level >= 0) battery = " \u00b7 " + level + "% battery";
+            } catch (Exception ignored) { }
+            Row row = new Row(d.getName() == null ? d.getAddress() : d.getName(),
+                (connected ? "Connected" : "Paired") + battery, connected, () -> open(Settings.ACTION_BLUETOOTH_SETTINGS), null);
+            out.add(connected ? 0 : out.size(), row);
+        }
+        if (out.isEmpty()) out.add(new Row("No paired devices", "Tap to pair one", false, () -> open(Settings.ACTION_BLUETOOTH_SETTINGS), null));
+        return out;
+    }
+
+    float volume() {
+        AudioManager audio = c.getSystemService(AudioManager.class);
+        return audio.getStreamVolume(AudioManager.STREAM_MUSIC) / (float) audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+    }
+
+    void setVolume(float value) {
+        AudioManager audio = c.getSystemService(AudioManager.class);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(value * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0);
     }
 
     private void toggleTorch(boolean on) {
@@ -101,9 +249,14 @@ final class Controls {
     }
 
     /** Runs a command through Shizuku. False if Shizuku is not running or not allowed. */
-    private boolean shell(String command) {
+    static boolean shizukuReady() {
+        try { return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED; }
+        catch (Exception e) { return false; }
+    }
+
+    static boolean shell(String command) {
         try {
-            if (!Shizuku.pingBinder() || Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return false;
+            if (!shizukuReady()) return false;
             Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
             m.setAccessible(true);
             m.invoke(null, new String[]{"sh", "-c", command}, null, null);

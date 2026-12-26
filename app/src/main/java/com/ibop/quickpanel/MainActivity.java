@@ -36,10 +36,17 @@ public class MainActivity extends Activity implements PanelView.Host {
         button("2. Turn on the Accessibility service", () -> open(Settings.ACTION_ACCESSIBILITY_SETTINGS, false));
         button("3. Allow brightness and rotation", () -> open(Settings.ACTION_MANAGE_WRITE_SETTINGS, true));
         button("4. Allow Do Not Disturb", () -> open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false));
-        button("5. Allow media controls", () -> open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false));
+        button("5. Allow notifications and media", () -> open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false));
         button("6. Allow Shizuku (optional, direct toggles)", () -> {
             if (!Shizuku.pingBinder()) Toast.makeText(this, "Start Shizuku first", Toast.LENGTH_LONG).show();
             else Shizuku.requestPermission(1);
+        });
+        button("7. Allow Wi-Fi names and Bluetooth devices", () -> {
+            java.util.List<String> wanted = new java.util.ArrayList<>();
+            wanted.add(android.Manifest.permission.ACCESS_FINE_LOCATION);
+            wanted.add(android.Manifest.permission.ACCESS_COARSE_LOCATION);
+            if (android.os.Build.VERSION.SDK_INT >= 31) wanted.add(android.Manifest.permission.BLUETOOTH_CONNECT);
+            requestPermissions(wanted.toArray(new String[0]), 2);
         });
         button("Accent colour", this::pickAccent);
         button("Swipe area", this::pickArea);
@@ -102,7 +109,7 @@ public class MainActivity extends Activity implements PanelView.Host {
 
     @Override public void close() { showSetup(); }
     @Override public void power() { Toast.makeText(this, "Power menu works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
-    @Override public void notifications() { Toast.makeText(this, "Notifications open from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
+    @Override public void lock() { Toast.makeText(this, "Lock works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
     @Override public void screenshot() { Toast.makeText(this, "Screenshot works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
 
     @Override public void onBackPressed() {
