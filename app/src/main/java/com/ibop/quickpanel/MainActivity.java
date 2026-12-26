@@ -37,7 +37,7 @@ public class MainActivity extends Activity implements PanelView.Host {
         button("3. Allow brightness and rotation", () -> open(Settings.ACTION_MANAGE_WRITE_SETTINGS, true));
         button("4. Allow Do Not Disturb", () -> open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false));
         button("5. Allow notifications and media", () -> open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false));
-        button("6. Allow Shizuku (optional, direct toggles)", () -> {
+        button("6. Shizuku (optional, not needed)", () -> {
             if (!Shizuku.pingBinder()) Toast.makeText(this, "Start Shizuku first", Toast.LENGTH_LONG).show();
             else Shizuku.requestPermission(1);
         });

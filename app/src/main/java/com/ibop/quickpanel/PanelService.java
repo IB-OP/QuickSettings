@@ -14,6 +14,18 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     private WindowManager windows;
     private View trigger;
     private PanelView panel;
+    private TileTapper tapper;
+    private static PanelService running;
+
+    /** Taps a tile in the system quick settings. False if the service is off. */
+    static boolean tapSystemTile(String[] labels, Runnable notFound) {
+        PanelService s = running;
+        if (s == null) return false;
+        s.handler.post(() -> { s.removePanel(); s.tapper.tap(labels, notFound); });
+        return true;
+    }
+
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final SharedPreferences.OnSharedPreferenceChangeListener settings = (prefs, key) -> {
         if ("right_only".equals(key)) resetTrigger();
     };
@@ -23,6 +35,8 @@ public class PanelService extends AccessibilityService implements PanelView.Host
 
     @Override protected void onServiceConnected() {
         windows = getSystemService(WindowManager.class);
+        tapper = new TileTapper(this);
+        running = this;
         addTrigger();
         getSharedPreferences("panel", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settings);
         registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
@@ -132,6 +146,8 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     @Override public void onInterrupt() { }
 
     @Override public void onDestroy() {
+        running = null;
+        if (tapper != null) tapper.cancel();
         removePanel();
         if (trigger != null) {
             getSharedPreferences("panel", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(settings);

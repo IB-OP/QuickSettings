@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothManager;
 import android.content.res.Configuration;
 import android.media.AudioManager;
 import android.net.wifi.ScanResult;
+import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiInfo;
 import android.nfc.NfcAdapter;
 import android.os.Build;
@@ -64,6 +65,7 @@ final class Controls {
         int filter = c.getSystemService(NotificationManager.class).getCurrentInterruptionFilter();
         if (filter > NotificationManager.INTERRUPTION_FILTER_ALL) m |= 1 << 2;
         if (torchOn) m |= 1 << 4;
+        if (hotspotOn()) m |= 1 << 10;
         if (global(Settings.Global.AIRPLANE_MODE_ON) != 0) m |= 1 << 7;
         if (Settings.System.getInt(c.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, 0) != 0) m |= 1 << 8;
         LocationManager loc = c.getSystemService(LocationManager.class);
@@ -86,8 +88,8 @@ final class Controls {
     boolean tap(int tile) {
         boolean on = (mask() & (1 << tile)) != 0;
         switch (tile) {
-            case 0: return !shell("svc wifi " + (on ? "disable" : "enable")) && open(Settings.ACTION_WIFI_SETTINGS);
-            case 1: return !shell("cmd bluetooth_manager " + (on ? "disable" : "enable")) && open(Settings.ACTION_BLUETOOTH_SETTINGS);
+            case 0: return !setWifi(!on) && !shell("svc wifi " + (on ? "disable" : "enable")) && viaSystemTile(tile);
+            case 1: return !setBluetooth(!on) && !shell("cmd bluetooth_manager " + (on ? "disable" : "enable")) && viaSystemTile(tile);
             case 2: {
                 NotificationManager n = c.getSystemService(NotificationManager.class);
                 if (!n.isNotificationPolicyAccessGranted()) return open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
@@ -95,15 +97,16 @@ final class Controls {
                 return false;
             }
             case 4: toggleTorch(!on); return false;
-            case 7: return !shell("cmd connectivity airplane-mode " + (on ? "disable" : "enable")) && open(Settings.ACTION_AIRPLANE_MODE_SETTINGS);
             case 8:
                 if (!Settings.System.canWrite(c)) return requestWrite();
                 Settings.System.putInt(c.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, on ? 0 : 1);
                 return false;
-            case 11: return !shell("cmd location set-location-enabled " + !on) && open(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
-            case 12: return !shell("svc data " + (on ? "disable" : "enable")) && longPress(tile);
-            case 13: return !shell("cmd power set-mode " + (on ? 0 : 1)) && longPress(tile);
-            case 14: return !shell("cmd uimode night " + (on ? "no" : "yes")) && longPress(tile);
+            case 7: return !shell("cmd connectivity airplane-mode " + (on ? "disable" : "enable")) && viaSystemTile(tile);
+            case 10: return viaSystemTile(tile);
+            case 11: return !shell("cmd location set-location-enabled " + !on) && viaSystemTile(tile);
+            case 12: return !shell("svc data " + (on ? "disable" : "enable")) && viaSystemTile(tile);
+            case 13: return !shell("cmd power set-mode " + (on ? 0 : 1)) && viaSystemTile(tile);
+            case 14: return !shell("cmd uimode night " + (on ? "no" : "yes")) && viaSystemTile(tile);
             case 15: {
                 AudioManager audio = c.getSystemService(AudioManager.class);
                 // ring, then vibrate, then silent
@@ -116,10 +119,56 @@ final class Controls {
                 } catch (SecurityException e) { return open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS); }
                 return false;
             }
-            case 16: return !shell("svc nfc " + (on ? "disable" : "enable")) && longPress(tile);
-            case 19: return !shell("cmd netpolicy set restrict-background " + !on) && longPress(tile);
+            case 16: return !shell("svc nfc " + (on ? "disable" : "enable")) && viaSystemTile(tile);
+            case 19: return !shell("cmd netpolicy set restrict-background " + !on) && viaSystemTile(tile);
             default: return longPress(tile);
         }
+    }
+
+    /** Allowed directly because the app targets Android 9. */
+    @SuppressWarnings("deprecation")
+    private boolean setWifi(boolean on) {
+        try { return c.getApplicationContext().getSystemService(WifiManager.class).setWifiEnabled(on); }
+        catch (SecurityException e) { return false; }
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean setBluetooth(boolean on) {
+        BluetoothAdapter adapter = c.getSystemService(BluetoothManager.class).getAdapter();
+        if (adapter == null) return false;
+        try { return on ? adapter.enable() : adapter.disable(); }
+        catch (SecurityException e) { return false; }
+    }
+
+    /** Returns true so the panel closes: either the system tile or a settings screen takes over. */
+    private boolean viaSystemTile(int tile) {
+        String[] labels;
+        switch (tile) {
+            case 0: labels = new String[]{"wi-fi", "wlan"}; break;
+            case 1: labels = new String[]{"bluetooth"}; break;
+            case 7: labels = new String[]{"airplane mode", "aeroplane mode", "flight mode"}; break;
+            case 10: labels = new String[]{"hotspot", "personal hotspot"}; break;
+            case 11: labels = new String[]{"location", "gps"}; break;
+            case 12: labels = new String[]{"mobile data", "cellular data"}; break;
+            case 13: labels = new String[]{"battery saver", "power saving mode", "power saving"}; break;
+            case 14: labels = new String[]{"dark theme", "dark mode"}; break;
+            case 16: labels = new String[]{"nfc"}; break;
+            case 19: labels = new String[]{"data saver"}; break;
+            default: return longPress(tile);
+        }
+        boolean started = PanelService.tapSystemTile(labels, () -> {
+            say("No \"" + labels[0] + "\" tile found. Add it to your phone's own quick settings.");
+            longPress(tile);
+        });
+        return started || longPress(tile);
+    }
+
+    @SuppressWarnings({"deprecation", "JavaReflectionMemberAccess"})
+    private boolean hotspotOn() {
+        try {
+            WifiManager wifi = c.getApplicationContext().getSystemService(WifiManager.class);
+            return (Boolean) WifiManager.class.getMethod("isWifiApEnabled").invoke(wifi);
+        } catch (Exception e) { return false; }
     }
 
     boolean longPress(int tile) {
@@ -190,16 +239,48 @@ final class Controls {
         return out;
     }
 
+    @SuppressWarnings("deprecation")
     private boolean join(String name, String type, boolean connected) {
-        if (connected || type.isEmpty() || !shizukuReady()) return open(Settings.ACTION_WIFI_SETTINGS);
+        if (connected || type.isEmpty()) return open(Settings.ACTION_WIFI_SETTINGS);
+        WifiManager wifi = c.getApplicationContext().getSystemService(WifiManager.class);
+        try {
+            List<WifiConfiguration> saved = wifi.getConfiguredNetworks();
+            if (saved != null) {
+                for (WifiConfiguration known : saved) {
+                    if (clean(known.SSID).equals(name) && wifi.enableNetwork(known.networkId, true)) {
+                        say("Connecting to " + name);
+                        return false;
+                    }
+                }
+            }
+        } catch (SecurityException ignored) { }
         if (type.equals("open")) {
-            shell("cmd wifi connect-network " + quote(name) + " open");
+            if (!connect(c, name, null)) return open(Settings.ACTION_WIFI_SETTINGS);
             say("Connecting to " + name);
             return false;
         }
+        if (type.equals("wpa3") && !shizukuReady()) return open(Settings.ACTION_WIFI_SETTINGS);
         c.startActivity(new Intent(c, PasswordActivity.class).putExtra("ssid", name).putExtra("type", type)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         return true;
+    }
+
+    /** Joins an open network (password null) or a WPA2 one. */
+    @SuppressWarnings("deprecation")
+    static boolean connect(Context context, String name, String password) {
+        WifiManager wifi = context.getApplicationContext().getSystemService(WifiManager.class);
+        WifiConfiguration config = new WifiConfiguration();
+        config.SSID = "\"" + name + "\"";
+        if (password == null) {
+            config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE);
+        } else {
+            // 64 hex digits is a raw key and must not be quoted
+            config.preSharedKey = password.matches("[0-9a-fA-F]{64}") ? password : "\"" + password + "\"";
+        }
+        try {
+            int id = wifi.addNetwork(config);
+            return id != -1 && wifi.enableNetwork(id, true);
+        } catch (SecurityException e) { return false; }
     }
 
     /** Safe single quoting for sh: network names are chosen by strangers. */

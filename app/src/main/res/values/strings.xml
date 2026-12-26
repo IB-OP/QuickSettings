@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Quick Panel</string>
-    <string name="service_description">Shows the quick panel when you swipe down from the top of the screen. It does not read your screen.</string>
+    <string name="service_description">Shows the quick panel when you swipe down from the top of the screen. For switches that apps cannot flip, it opens your phone\'s quick settings and taps the tile for you; this is the only time it reads the screen, and nothing is saved or sent.</string>
 </resources>
