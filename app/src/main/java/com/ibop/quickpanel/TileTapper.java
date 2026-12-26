@@ -7,6 +7,7 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.ArrayList;
@@ -24,46 +25,56 @@ final class TileTapper {
 
     TileTapper(AccessibilityService service) { this.service = service; }
 
+    boolean busy() { return busy; }
+
     void cancel() { handler.removeCallbacksAndMessages(null); busy = false; }
 
-    void tap(String[] labels, Runnable notFound) {
+    /** `uncover` removes whatever hides the screen; `done` runs once the shade is closed again. */
+    void tap(String[] labels, Runnable uncover, Runnable done, Runnable notFound) {
         if (busy) return;
         busy = true;
-        // let our own panel leave the screen first
-        handler.postDelayed(() -> {
-            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
-            handler.postDelayed(() -> look(labels, notFound, 0), 800);
-        }, 150);
+        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
+        look(labels, uncover, done, notFound, SystemClock.uptimeMillis(), 0, 0);
     }
 
-    private void look(String[] labels, Runnable notFound, int page) {
-        List<AccessibilityNodeInfo> roots = systemRoots();
-        for (AccessibilityNodeInfo root : roots) {
-            AccessibilityNodeInfo tile = find(root, labels, 0);
-            if (tile != null) {
-                click(tile);
-                handler.postDelayed(this::finish, 700);
-                return;
-            }
-        }
-        // the tile may be on a later page
-        if (page < 4) {
+    /** Checks every few milliseconds, so the tile is pressed the moment it exists. */
+    private void look(String[] labels, Runnable uncover, Runnable done, Runnable notFound, long started, int page, long scrolled) {
+        handler.postDelayed(() -> {
+            long now = SystemClock.uptimeMillis();
+            List<AccessibilityNodeInfo> roots = systemRoots();
             for (AccessibilityNodeInfo root : roots) {
-                if (scroll(root, 0)) {
-                    handler.postDelayed(() -> look(labels, notFound, page + 1), 500);
+                AccessibilityNodeInfo tile = find(root, labels, 0);
+                if (tile != null) {
+                    click(tile);
+                    handler.postDelayed(() -> finish(done), 130);
                     return;
                 }
             }
-        }
-        finish();
-        handler.postDelayed(notFound, 400);
+            // some phones do not report windows that are covered: show the screen and keep looking
+            if (now - started > 700) uncover.run();
+            // give the shade time to arrive, then try the following pages
+            if (now - started > 900 && now - scrolled > 350 && page < 4) {
+                for (AccessibilityNodeInfo root : roots) {
+                    if (scroll(root, 0)) {
+                        look(labels, uncover, done, notFound, started, page + 1, now);
+                        return;
+                    }
+                }
+            }
+            if (now - started > 2800) {
+                finish(done);
+                handler.postDelayed(notFound, 250);
+                return;
+            }
+            look(labels, uncover, done, notFound, started, page, scrolled);
+        }, 45);
     }
 
-    private void finish() {
+    private void finish(Runnable done) {
         service.performGlobalAction(Build.VERSION.SDK_INT >= 31
             ? AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE
             : AccessibilityService.GLOBAL_ACTION_BACK);
-        busy = false;
+        handler.postDelayed(() -> { busy = false; done.run(); }, 260);
     }
 
     private List<AccessibilityNodeInfo> systemRoots() {

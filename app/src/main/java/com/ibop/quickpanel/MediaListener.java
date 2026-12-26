@@ -25,7 +25,7 @@ import java.util.Set;
 public class MediaListener extends NotificationListenerService {
     private static volatile MediaListener instance;
     /** Run on the main thread whenever the notifications change. */
-    static Runnable changed;
+    static Runnable changed, statusChanged;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<String> alerted = new HashSet<>();
@@ -45,6 +45,7 @@ public class MediaListener extends NotificationListenerService {
 
     private void notifyChanged() {
         if (changed != null) main.post(changed);
+        if (statusChanged != null) main.post(statusChanged);
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification n) {
@@ -83,8 +84,13 @@ public class MediaListener extends NotificationListenerService {
         try { all = self.getActiveNotifications(); } catch (Exception e) { return out; }
         if (all == null) return out;
         Arrays.sort(all, Collections.reverseOrder((a, b) -> Long.compare(a.getPostTime(), b.getPostTime())));
+        Set<String> withChildren = new HashSet<>();
         for (StatusBarNotification n : all) {
-            if ((n.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+            if (!summary(n)) withChildren.add(n.getGroupKey());
+        }
+        for (StatusBarNotification n : all) {
+            // a group's heading is only worth showing when nothing else in the group is left
+            if (summary(n) && withChildren.contains(n.getGroupKey())) continue;
             Row row = self.row(n);
             if (row != null) out.add(row);
             if (out.size() == 40) break;
@@ -171,11 +177,11 @@ public class MediaListener extends NotificationListenerService {
             row.progress = extras.getInt(Notification.EXTRA_PROGRESS) * 100 / max;
         }
 
-        row.dismiss = n.isClearable() ? () -> { if (instance != null) instance.cancelNotification(key); } : null;
+        row.dismiss = n.isClearable() ? () -> { if (instance != null) instance.dismiss(key); } : null;
         boolean autoCancel = (note.flags & Notification.FLAG_AUTO_CANCEL) != 0;
         row.tap = () -> {
             boolean sent = send(note.contentIntent);
-            if (sent && autoCancel && instance != null) instance.cancelNotification(key);
+            if (sent && autoCancel && instance != null) instance.dismiss(key);
             return sent;
         };
 
@@ -212,6 +218,55 @@ public class MediaListener extends NotificationListenerService {
             }
             return true;
         } catch (PendingIntent.CanceledException e) { return false; }
+    }
+
+    private static boolean summary(StatusBarNotification n) {
+        return (n.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0;
+    }
+
+    /**
+     * Cancels one notification. Apps that group theirs post an extra heading which owns the
+     * status bar icon; once the last one under it goes, the heading has to go as well.
+     */
+    private void dismiss(String key) {
+        try {
+            StatusBarNotification[] all = getActiveNotifications();
+            cancelNotification(key);
+            String group = null;
+            for (StatusBarNotification n : all) {
+                if (n.getKey().equals(key)) group = n.getGroupKey();
+            }
+            if (group == null) return;
+            for (StatusBarNotification n : all) {
+                if (!n.getKey().equals(key) && group.equals(n.getGroupKey()) && !summary(n)) return;
+            }
+            for (StatusBarNotification n : all) {
+                if (!n.getKey().equals(key) && group.equals(n.getGroupKey()) && n.isClearable()) cancelNotification(n.getKey());
+            }
+        } catch (Exception e) {
+            android.util.Log.w("QuickPanel", "could not dismiss", e);
+        }
+    }
+
+    /** Small icons for the custom status bar, one per app. */
+    static List<android.graphics.drawable.Drawable> statusIcons() {
+        List<android.graphics.drawable.Drawable> out = new ArrayList<>();
+        MediaListener self = instance;
+        if (self == null) return out;
+        try {
+            Set<String> apps = new HashSet<>();
+            RankingMap ranking = self.getCurrentRanking();
+            Ranking rank = new Ranking();
+            for (StatusBarNotification n : self.getActiveNotifications()) {
+                // silent ones have no icon in the real status bar either
+                if (ranking.getRanking(n.getKey(), rank) && rank.getImportance() < NotificationManager.IMPORTANCE_LOW) continue;
+                if (n.getNotification().getSmallIcon() == null || !apps.add(n.getPackageName())) continue;
+                android.graphics.drawable.Drawable d = n.getNotification().getSmallIcon().loadDrawable(self);
+                if (d != null) out.add(d.mutate());
+                if (out.size() == 5) break;
+            }
+        } catch (Exception ignored) { }
+        return out;
     }
 
     static void clearAll() {

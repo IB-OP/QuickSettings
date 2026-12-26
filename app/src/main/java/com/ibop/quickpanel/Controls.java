@@ -140,7 +140,7 @@ final class Controls {
         catch (SecurityException e) { return false; }
     }
 
-    /** Returns true so the panel closes: either the system tile or a settings screen takes over. */
+    /** The panel stays open while the system tile is pressed behind it. */
     private boolean viaSystemTile(int tile) {
         String[] labels;
         switch (tile) {
@@ -160,7 +160,7 @@ final class Controls {
             say("No \"" + labels[0] + "\" tile found. Add it to your phone's own quick settings.");
             longPress(tile);
         });
-        return started || longPress(tile);
+        return !started && longPress(tile);
     }
 
     @SuppressWarnings({"deprecation", "JavaReflectionMemberAccess"})

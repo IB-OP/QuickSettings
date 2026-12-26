@@ -60,6 +60,7 @@ final class PanelView extends View implements Painter.Source {
     /** 0 everything, 1 notifications only, 2 controls only. */
     private final int view;
     private boolean full;
+    private boolean covering;
 
     private final Runnable longPress = () -> {
         if (engine == 0) return;
@@ -156,7 +157,7 @@ final class PanelView extends View implements Painter.Source {
                 s = read(kind);
                 if (MediaListener.connected()) s.notes = MediaListener.rows();
                 if (kind != 0) s.found = kind == 1 ? controls.wifiRows() : controls.bluetoothRows();
-            } catch (RuntimeException e) {
+            } catch (Throwable e) {
                 android.util.Log.w("QuickPanel", "refresh failed", e);
             }
             Snapshot done = s;
@@ -191,6 +192,13 @@ final class PanelView extends View implements Painter.Source {
             found = s.found == null ? new ArrayList<>() : s.found;
             Native.rows(engine, 1, Row.ids(found), Row.flags(found));
         }
+        invalidate();
+    }
+
+    /** Hides the system panel while a tile in it is being pressed. */
+    void cover(boolean on) {
+        covering = on;
+        if (host instanceof PanelService) ((PanelService) host).passTouches(this, on);
         invalidate();
     }
 
@@ -328,7 +336,7 @@ final class PanelView extends View implements Painter.Source {
         float s = scale();
         float height = Native.get(engine, 2) * s;
         // a light dim below the sheet, so the app behind stays visible
-        canvas.drawColor(Color.argb(Math.round(90 * progress), 0, 0, 0));
+        canvas.drawColor(covering ? 0xff0c0a10 : Color.argb(Math.round(90 * progress), 0, 0, 0));
         canvas.save();
         canvas.translate(left(), -(1 - progress) * height);
         canvas.scale(s, s);

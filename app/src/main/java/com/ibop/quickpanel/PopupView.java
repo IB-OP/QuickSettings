@@ -25,12 +25,15 @@ final class PopupView extends View implements Painter.Source {
     private boolean leaving;
     private final Runnable timeout = this::leave;
 
-    PopupView(Context context, Row row, Owner owner) {
+    private final boolean attached;
+
+    PopupView(Context context, Row row, Owner owner, boolean attached, int statusBar) {
         super(context);
         this.row = row;
         this.owner = owner;
+        this.attached = attached;
         engine = Native.create();
-        Native.popup(engine);
+        Native.popup(engine, attached, statusBar / scale());
         boolean dark = Looks.dark(context);
         int accent = context.getSharedPreferences("panel", Context.MODE_PRIVATE).getInt("accent", 0);
         if (accent == 0 && Build.VERSION.SDK_INT >= 31) {
@@ -46,14 +49,14 @@ final class PopupView extends View implements Painter.Source {
         return Math.min(d.widthPixels, d.heightPixels) / 390f;
     }
 
-    int startHeight() { return Math.round(110 * scale()); }
+    int startHeight() { return Math.round((attached ? 220 : 110) * scale()); }
     int startWidth() { return Math.round(390 * scale()); }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         setTranslationY(-startHeight());
         setAlpha(0);
-        animate().translationY(0).alpha(1).setDuration(420).setInterpolator(new PathInterpolator(0.2f, 1.15f, 0.3f, 1f)).start();
+        animate().translationY(0).alpha(1).setDuration(420).setInterpolator(new PathInterpolator(0.2f, attached ? 1f : 1.15f, 0.3f, 1f)).start();
         postDelayed(timeout, row.ringing ? 30000 : 5000);
     }
 
@@ -78,12 +81,13 @@ final class PopupView extends View implements Painter.Source {
         int[] commands = Native.frame(engine, dt);
         float s = scale();
         // the window is only as tall as the card, so the rest of the screen stays usable
-        int height = Math.round((Native.get(engine, 2) + 8) * s);
+        int height = Math.round((Native.get(engine, 2) + (attached ? 0 : 8)) * s);
         if (height != asked) {
             asked = height;
             post(() -> owner.popupResize(this, height));
         }
         canvas.save();
+        canvas.translate((getWidth() - 390 * s) / 2, 0);
         canvas.scale(s, s);
         painter.draw(canvas, commands, this);
         canvas.restore();
@@ -106,7 +110,7 @@ final class PopupView extends View implements Painter.Source {
             case MotionEvent.ACTION_UP: kind = 2; break;
             default: kind = 3; break;
         }
-        int action = Native.touch(engine, kind, e.getX() / s, e.getY() / s, e.getEventTime());
+        int action = Native.touch(engine, kind, (e.getX() - (getWidth() - 390 * s) / 2) / s, e.getY() / s, e.getEventTime());
         if (action == 99) {
             leave();
         } else if (action == 80) {
@@ -120,7 +124,7 @@ final class PopupView extends View implements Painter.Source {
             leave();
         }
         // stays while being read, longer once opened out
-        if (kind >= 2 && !leaving) postDelayed(timeout, row.ringing ? 30000 : Native.get(engine, 2) > 130 ? 10000 : 4000);
+        if (kind >= 2 && !leaving) postDelayed(timeout, row.ringing ? 30000 : Native.get(engine, 2) > 230 ? 10000 : 4000);
         invalidate();
         return true;
     }

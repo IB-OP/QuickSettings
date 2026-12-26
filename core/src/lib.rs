@@ -230,7 +230,7 @@ fn luminance(c: u32) -> f32 {
 struct Theme { back: u32, text: u32, dim: u32, off: u32, card: u32, accent: u32, on: u32, chip: u32, chip_fg: u32, mark: u32 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Drag { Undecided, Brightness, Volume, Scroll, Page, Row(usize), Expand, Close }
+enum Drag { Undecided, Brightness, Volume, Scroll, Page, Row(i32), Expand, Close }
 
 /// Moves `v` a share of the way to `t`; true while it is still on the way.
 fn ease(v: &mut f32, t: f32, dt: f32, speed: f32, slack: f32) -> bool {
@@ -298,6 +298,10 @@ pub struct Panel {
     /// how far an upward swipe has carried the sheet, and how fast the finger is going
     pull: f32,
     pull_speed: f32,
+    swipe_speed: f32,
+    /// popup joined to the top and sides of the screen, `inset` being the status bar it covers
+    pub attached: bool,
+    pub inset: f32,
 }
 
 impl Default for Panel {
@@ -309,7 +313,7 @@ impl Default for Panel {
             events: Vec::new(), anim: [0.0; 20], press: [0.0; 27], pressed: None, page_pos: 0.0, detail_t: 0.0,
             knob: 0.0, play_t: 0.0, media_t: 0.0, shown: [0.5, 0.5], height: 0.0, since_open: 10.0, ripple: None,
             clearing: -1.0, drag: Drag::Undecided, start: (0.0, 0.0), last: (0.0, 0.0), last_ms: 0,
-            grab_scroll: 0.0, long_fired: false, pull: 0.0, pull_speed: 0.0,
+            grab_scroll: 0.0, long_fired: false, pull: 0.0, pull_speed: 0.0, swipe_speed: 0.0, attached: false, inset: 0.0,
         }
     }
 }
@@ -371,7 +375,7 @@ impl Panel {
     fn live(&self) -> usize { (self.detail != 0) as usize }
 
     fn list_top(&self) -> f32 {
-        if self.popup { return 6.0; }
+        if self.popup { return 6.0 + if self.attached { self.inset } else { 0.0 }; }
         if self.detail != 0 { DETAIL_TOP } else { self.rows_start() }
     }
     /// Where the notifications begin in the main view, before scrolling.
@@ -385,7 +389,7 @@ impl Panel {
     }
     /// How far the main view's controls have moved up.
     fn lift(&self) -> f32 { if self.detail == 0 { self.scroll } else { self.saved } }
-    fn footer(&self) -> f32 { if self.popup { 4.0 } else if self.detail != 0 || self.view == NOTIFICATIONS { 74.0 } else { 26.0 } }
+    fn footer(&self) -> f32 { if self.popup { if self.attached { 22.0 } else { 4.0 } } else if self.detail != 0 || self.view == NOTIFICATIONS { 74.0 } else { 26.0 } }
 
     fn content(&self) -> f32 {
         if !self.has_list() { return 0.0; }
@@ -401,6 +405,10 @@ impl Panel {
     /// The sheet never grows past max_height, so part of the screen stays free.
     fn target_height(&self) -> f32 {
         if self.full && !self.popup { return self.full_height; }
+        if self.popup && self.attached {
+            // tall enough to cover the system's own banner underneath
+            return (self.list_top() + self.settled_content() + self.footer()).max(self.inset + 168.0);
+        }
         (self.list_top() + self.settled_content() + self.footer()).min(self.max_height)
     }
     pub fn height(&self) -> f32 { if self.height > 0.0 { self.height } else { self.target_height() } }
@@ -480,7 +488,7 @@ impl Panel {
                     } else if self.clearing < 0.0 && w.gone == 0.0 {
                         w.gone = 0.001;
                     }
-                } else if !(self.drag == Drag::Row(i) && l == 0) {
+                } else if !(self.drag == Drag::Row(w.id) && l == 0) {
                     moving |= ease(&mut w.x, 0.0, dt, 16.0, 0.5);
                 }
                 if w.gone > 0.0 && w.gone < 1.0 {
@@ -583,6 +591,7 @@ impl Panel {
                 self.pressed = None;
                 self.pull = 0.0;
                 self.pull_speed = 0.0;
+                self.swipe_speed = 0.0;
                 self.drag = Drag::Undecided;
                 // a touch stops a moving list instead of opening something
                 let flying = self.velocity.abs() > 60.0;
@@ -604,10 +613,13 @@ impl Panel {
                     let inside = self.start.1 >= self.view_top() && self.start.1 <= self.list_bottom();
                     let lifted = self.start.1 + self.lift();
                     self.drag = if self.popup {
-                        if dx.abs() > dy.abs() { Drag::Row(0) } else { Drag::Close }
+                        match self.rows[0].first() {
+                            Some(w) if dx.abs() > dy.abs() => Drag::Row(w.id),
+                            _ => Drag::Close,
+                        }
                     } else if dx.abs() > dy.abs() {
                         match self.row_at(self.start.0, self.start.1) {
-                            Some((i, _)) if self.detail == 0 && self.rows[0][i].flags & F_DISMISSIBLE != 0 => Drag::Row(i),
+                            Some((i, _)) if self.detail == 0 => Drag::Row(self.rows[0][i].id),
                             _ if self.detail == 0 && self.view != NOTIFICATIONS && inside && lifted >= SMALL_Y - 4.0 && lifted < BUTTONS_Y => Drag::Page,
                             _ => Drag::Close,
                         }
@@ -637,7 +649,16 @@ impl Panel {
                         self.velocity = self.velocity * 0.35 + (step / dt).clamp(-3500.0, 3500.0) * 0.65;
                         NONE
                     }
-                    Drag::Row(i) => { if let Some(w) = self.rows[0].get_mut(i) { w.x = dx; } NONE }
+                    Drag::Row(id) => {
+                        let dt = (ms - self.last_ms).max(1) as f32 / 1000.0;
+                        self.swipe_speed = self.swipe_speed * 0.3 + (x - self.last.0) / dt * 0.7;
+                        let popup = self.popup;
+                        if let Some(w) = self.rows[0].iter_mut().find(|w| w.id == id) {
+                            // one that cannot be cleared only gives a little, then springs back
+                            w.x = if popup || w.flags & F_DISMISSIBLE != 0 { dx } else { dx * 0.15 };
+                        }
+                        NONE
+                    }
                     Drag::Page => {
                         let p = self.page as f32 - dx / 374.0;
                         // resist beyond the first and last page
@@ -666,9 +687,11 @@ impl Panel {
                 let speed = if ms - self.last_ms > 100 { 0.0 } else { self.pull_speed };
                 match drag {
                     Drag::Expand if dy > 70.0 => { self.full = true; EXPANDED_FULL }
-                    Drag::Row(i) => {
-                        if let Some(w) = self.rows[0].get_mut(i) {
-                            if dx.abs() > 100.0 { w.fling = dx.signum(); }
+                    Drag::Row(id) => {
+                        let flick = ms - self.last_ms <= 100 && self.swipe_speed.abs() > 600.0 && dx.abs() > 30.0 && self.swipe_speed * dx > 0.0;
+                        let popup = self.popup;
+                        if let Some(w) = self.rows[0].iter_mut().find(|w| w.id == id) {
+                            if (popup || w.flags & F_DISMISSIBLE != 0) && (dx.abs() > 100.0 || flick) { w.fling = dx.signum(); }
                         }
                         NONE
                     }
@@ -780,10 +803,14 @@ impl Panel {
         let mut o = Out { v: Vec::with_capacity(1200), dx: 0.0, dy: 0.0, alpha: 1.0 };
         let h = self.height();
         if self.popup {
+            if self.attached {
+                o.rect(r(0.0, 0.0, 390.0, h), [0.0, 0.0, 32.0, 32.0], t.back | 0xff00_0000);
+                o.round(r(175.0, h - 13.0, 40.0, 5.0), 2.5, alpha(t.text, 0.55));
+            }
             if let Some(w) = self.rows[0].first() {
-                let q = r(16.0 + w.x, 6.0, 358.0, w.h);
+                let q = r(16.0 + w.x, self.list_top(), 358.0, w.h);
                 o.alpha = 1.0 - (w.x.abs() / 420.0).min(1.0) * 0.7;
-                for k in 1..4 {
+                for k in 1..if self.attached { 1 } else { 4 } {
                     let g = k as f32 * 2.0;
                     o.round(r(q.x - g, q.y - g + 3.0, q.w + 2.0 * g, q.h + 2.0 * g), 22.0 + g, 0x1400_0000);
                 }

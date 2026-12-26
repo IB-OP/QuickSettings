@@ -70,6 +70,16 @@ final class Painter {
         p.setTypeface(bold ? MEDIUM : REGULAR);
     }
 
+    /** One of the engine's icons, for views that draw themselves. */
+    void icon(Canvas canvas, int id, float x, float y, float size, int colour) {
+        stroke.setColor(colour);
+        canvas.save();
+        canvas.translate(x, y);
+        canvas.scale(size / 24f, size / 24f);
+        canvas.drawPath(icons[id], stroke);
+        canvas.restore();
+    }
+
     /** How many lines `text` takes at the card's full width. */
     static int countLines(String text) {
         TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG);

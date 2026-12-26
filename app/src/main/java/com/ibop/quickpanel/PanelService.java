@@ -14,6 +14,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     private WindowManager windows;
     private View trigger;
     private PanelView panel;
+    private View watcher;
     private TileTapper tapper;
     private static PanelService running;
 
@@ -21,7 +22,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     static boolean tapSystemTile(String[] labels, Runnable notFound) {
         PanelService s = running;
         if (s == null) return false;
-        s.handler.post(() -> { s.removePanel(); s.tapper.tap(labels, notFound); });
+        s.handler.post(() -> s.tapBehindCover(labels, notFound));
         return true;
     }
 
@@ -45,10 +46,11 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         if (panel != null || getSystemService(KeyguardManager.class).isKeyguardLocked()
                 || !getSystemService(android.os.PowerManager.class).isInteractive()) return;
         removePopup();
-        popup = new PopupView(this, row, this);
-        WindowManager.LayoutParams p = params(popup.startWidth(), popup.startHeight(), 0);
+        boolean attached = attachedPopups();
+        popup = new PopupView(this, row, this, attached, statusBarHeight());
+        WindowManager.LayoutParams p = params(attached ? -1 : popup.startWidth(), popup.startHeight(), 0);
         p.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        p.y = statusBarHeight();
+        p.y = attached ? 0 : statusBarHeight();
         windows.addView(popup, p);
     }
 
@@ -67,9 +69,30 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         if (view == popup) removePopup();
     }
 
+    private void tapBehindCover(String[] labels, Runnable notFound) {
+        if (tapper.busy()) return;
+        PanelView cover = panel;
+        if (cover != null) cover.cover(true);
+        Runnable uncover = () -> { if (cover != null && cover == panel) cover.setAlpha(0); };
+        Runnable done = () -> { if (cover != null && cover == panel) { cover.setAlpha(1); cover.cover(false); } };
+        tapper.tap(labels, uncover, done, () -> { removePanel(); notFound.run(); });
+    }
+
+    /** While covering, touches and taps pass through to the system panel underneath. */
+    void passTouches(View view, boolean through) {
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) view.getLayoutParams();
+        if (p == null || view != panel) return;
+        p.flags = through ? p.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE : p.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        windows.updateViewLayout(view, p);
+    }
+
+    // ---- popups
+
+    private boolean attachedPopups() { return getSharedPreferences("panel", MODE_PRIVATE).getInt("popup_style", 0) == 0; }
+
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final SharedPreferences.OnSharedPreferenceChangeListener settings = (prefs, key) -> {
-        if ("right_only".equals(key) || "mode".equals(key)) resetTrigger();
+        if ("right_only".equals(key) || "mode".equals(key) || "statusbar".equals(key) || "theme".equals(key)) resetTrigger();
     };
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { removePanel(); removePopup(); }
@@ -105,7 +128,8 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     /** The strip over the status bar that takes the place of the system pull-down. */
     private void addTrigger() {
         float d = getResources().getDisplayMetrics().density;
-        trigger = new View(this);
+        boolean bar = getSharedPreferences("panel", MODE_PRIVATE).getBoolean("statusbar", false);
+        trigger = bar ? new StatusBarView(this) : new View(this);
         final float[] startY = new float[1], startX = new float[1], travel = new float[1];
         final boolean fullByDefault = mode() > 0;
         final boolean[] pulling = new boolean[1];
@@ -144,16 +168,43 @@ public class PanelService extends AccessibilityService implements PanelView.Host
             return true;
         });
         // split needs both halves of the edge
-        boolean rightOnly = mode() != 2 && getSharedPreferences("panel", MODE_PRIVATE).getBoolean("right_only", false);
+        boolean rightOnly = !bar && mode() != 2 && getSharedPreferences("panel", MODE_PRIVATE).getBoolean("right_only", false);
         int width = rightOnly ? getResources().getDisplayMetrics().widthPixels / 2 : -1;
         WindowManager.LayoutParams p = params(width, statusBarHeight(), 0);
         p.gravity = Gravity.TOP | Gravity.END;
         windows.addView(trigger, p);
+        if (bar) addWatcher((StatusBarView) trigger);
+    }
+
+    /**
+     * An unseen, untouchable window that is laid out like an ordinary app. It tells us when a
+     * video or game has hidden the status bar, so that ours gets out of the way too.
+     */
+    private void addWatcher(StatusBarView bar) {
+        watcher = new View(this);
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(1, -1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.START;
+        if (Build.VERSION.SDK_INT >= 30) {
+            watcher.setOnApplyWindowInsetsListener((v, insets) -> {
+                bar.setSystemBarHidden(!insets.isVisible(WindowInsets.Type.statusBars()));
+                return insets;
+            });
+        } else {
+            View probe = watcher;
+            probe.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+                int[] at = new int[2];
+                probe.getLocationOnScreen(at);
+                bar.setSystemBarHidden(at[1] == 0);
+            });
+        }
+        windows.addView(watcher, p);
     }
 
     /** Re-adds the strip after its settings or the screen orientation change. */
     private void resetTrigger() {
         if (trigger != null) windows.removeView(trigger);
+        if (watcher != null) { windows.removeView(watcher); watcher = null; }
         addTrigger();
     }
 
@@ -217,6 +268,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
             unregisterReceiver(screenOff);
         }
         if (trigger != null) { windows.removeView(trigger); trigger = null; }
+        if (watcher != null) { windows.removeView(watcher); watcher = null; }
         super.onDestroy();
     }
 }

@@ -217,3 +217,46 @@ fn the_sheet_follows_an_upward_swipe() {
     p.touch(MOVE, 200.0, 250.0, 150);
     assert_eq!(p.touch(UP, 200.0, 250.0, 160), NONE);
 }
+
+#[test]
+fn a_swipe_stays_with_its_card_when_the_list_changes() {
+    let mut p = with_rows(2, NOTE);
+    let y = p.list_top() + 30.0;
+    p.touch(DOWN, 100.0, y, 0);
+    p.touch(MOVE, 160.0, y, 16);
+    // a new notification arrives on top, mid-swipe
+    p.set_rows(0, &[9, 0, 1], &[NOTE, NOTE, NOTE]);
+    p.touch(MOVE, 320.0, y, 32);
+    p.touch(UP, 320.0, y, 48);
+    settle(&mut p);
+    assert_eq!(p.next_event(), DISMISS + 1);
+}
+
+#[test]
+fn short_flicks_dismiss_but_fixed_cards_do_not() {
+    let mut p = with_rows(1, NOTE);
+    let y = p.list_top() + 30.0;
+    p.touch(DOWN, 100.0, y, 0);
+    p.touch(MOVE, 120.0, y, 16);
+    p.touch(MOVE, 170.0, y, 32);
+    p.touch(UP, 170.0, y, 40);
+    settle(&mut p);
+    assert_eq!(p.next_event(), DISMISS);
+    let mut p = with_rows(1, F_SIMPLE);
+    let y = p.list_top() + 30.0;
+    drag(&mut p, (100.0, y), (340.0, y));
+    settle(&mut p);
+    assert_eq!(p.next_event(), NONE);
+    assert_eq!(p.visible_rows()[0].1.x, 16.0);
+}
+
+#[test]
+fn an_attached_popup_is_tall_enough_to_hide_the_system_one() {
+    let mut p = Panel::default();
+    p.popup = true;
+    p.attached = true;
+    p.inset = 32.0;
+    p.set_rows(0, &[1], &[F_DISMISSIBLE | 1 << 8]);
+    settle(&mut p);
+    assert_eq!(p.height(), 200.0);
+}

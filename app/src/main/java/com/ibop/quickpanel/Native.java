@@ -6,7 +6,7 @@ final class Native {
     private Native() { }
 
     static native long create();
-    static native void popup(long h);
+    static native void popup(long h, boolean attached, float inset);
     static native void destroy(long h);
     static native void mode(long h, boolean full, int view, float fullHeight);
     static native boolean isFull(long h);

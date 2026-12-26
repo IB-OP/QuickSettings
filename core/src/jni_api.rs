@@ -17,8 +17,11 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_create(_e: JNIEnv, _c: JC
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ibop_quickpanel_Native_popup(_e: JNIEnv, _c: JClass, h: jlong) {
-    unsafe { panel(h) }.popup = true;
+pub extern "system" fn Java_com_ibop_quickpanel_Native_popup(_e: JNIEnv, _c: JClass, h: jlong, attached: jboolean, inset: jfloat) {
+    let p = unsafe { panel(h) };
+    p.popup = true;
+    p.attached = attached != 0;
+    p.inset = inset;
 }
 
 #[no_mangle]

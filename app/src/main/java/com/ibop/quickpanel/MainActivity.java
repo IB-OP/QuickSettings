@@ -169,7 +169,10 @@ public class MainActivity extends Activity implements PanelView.Host {
         accents();
         panelStyle();
         if (prefs().getInt("mode", 0) != 2) swipeArea();
+
+        section("POPUPS AND STATUS BAR");
         popups();
+        statusBar();
 
         section("HELP");
         step(0, "Switch greyed out?", "Open app info, tap the three dots, then Allow restricted settings", false,
@@ -353,6 +356,17 @@ public class MainActivity extends Activity implements PanelView.Host {
             prefs().getBoolean("right_only", false) ? 1 : 0, i -> prefs().edit().putBoolean("right_only", i == 1).apply());
     }
 
+    private void statusBar() {
+        LinearLayout row = row();
+        row.setBackground(shape(card, 22));
+        words(row, "Custom status bar", "Drawn over the system one; steps aside for full screen apps");
+        Switch toggle = new Switch(this);
+        toggle.setChecked(prefs().getBoolean("statusbar", false));
+        toggle.setOnCheckedChangeListener((b, on) -> prefs().edit().putBoolean("statusbar", on).apply());
+        row.addView(toggle);
+        add(page, row, -1, -2, 8);
+    }
+
     private void popups() {
         LinearLayout row = row();
         row.setBackground(shape(card, 22));
@@ -366,6 +380,10 @@ public class MainActivity extends Activity implements PanelView.Host {
         });
         row.addView(toggle);
         add(page, row, -1, -2, 8);
+
+        choice("Popup style", "Attached joins the top and sides and covers Android's own banner. "
+            + "Floating suits you once Android's are hidden.", new String[]{"Attached", "Floating"},
+            prefs().getInt("popup_style", 0), i -> prefs().edit().putInt("popup_style", i).apply());
 
         LinearLayout system = row();
         system.setBackground(shape(card, 22));
