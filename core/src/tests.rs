@@ -260,3 +260,34 @@ fn an_attached_popup_is_tall_enough_to_hide_the_system_one() {
     settle(&mut p);
     assert_eq!(p.height(), 200.0);
 }
+
+#[test]
+fn landscape_puts_notifications_beside_the_controls() {
+    let mut p = with_rows(8, NOTE);
+    p.wide = true;
+    p.full_height = 530.0;
+    p.has_media = true;
+    p.set_state(0, true);
+    settle(&mut p);
+    assert_eq!((p.width(), p.height()), (780.0, 530.0));
+    let first = p.visible_rows()[0].1;
+    assert!(first.x > 390.0 && first.y < 200.0);
+    // controls on the left still work
+    let t = tile_rect(4);
+    assert_eq!(tap(&mut p, t.x + 5.0, t.y + 5.0), TILE + 4);
+    assert_eq!(tap(&mut p, 390.0 + 340.0, 12.0 + 80.0), PLAY);
+    assert_eq!(tap(&mut p, 500.0, first.y + 30.0), ROW);
+    // scrolling the right column leaves the left alone
+    drag(&mut p, (600.0, 450.0), (600.0, 100.0));
+    settle(&mut p);
+    assert!(p.scroll > 100.0);
+    assert_eq!(tap(&mut p, t.x + 5.0, t.y + 5.0), TILE + 4);
+    // swiping up on the left closes
+    assert_eq!(drag(&mut p, (200.0, 450.0), (200.0, 150.0)), CLOSE);
+}
+
+#[test]
+fn a_button_opens_recent_apps() {
+    let mut p = Panel::default();
+    assert_eq!(tap(&mut p, 196.0, BUTTONS_Y + 20.0), RECENTS);
+}

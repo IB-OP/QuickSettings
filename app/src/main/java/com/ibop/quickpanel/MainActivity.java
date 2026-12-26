@@ -131,7 +131,9 @@ public class MainActivity extends Activity implements PanelView.Host {
         colours();
         int keep = scroll == null ? 0 : scroll.getScrollY();
         page = column();
-        page.setPadding(dp(18), dp(20), dp(18), dp(32));
+        // a comfortable column in the middle of wide screens
+        int side = Math.max(dp(18), (getResources().getDisplayMetrics().widthPixels - dp(600)) / 2);
+        page.setPadding(side, dp(20), side, dp(32));
 
         boolean[] done = {
             listed(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
@@ -169,6 +171,9 @@ public class MainActivity extends Activity implements PanelView.Host {
         accents();
         panelStyle();
         if (prefs().getInt("mode", 0) != 2) swipeArea();
+
+        section("RECENT APPS");
+        recentApps();
 
         section("POPUPS AND STATUS BAR");
         popups();
@@ -356,6 +361,26 @@ public class MainActivity extends Activity implements PanelView.Host {
             prefs().getBoolean("right_only", false) ? 1 : 0, i -> prefs().edit().putBoolean("right_only", i == 1).apply());
     }
 
+    private void recentApps() {
+        step(6, "Usage access", "Lets the app know which apps you used", Recents.allowed(this),
+            () -> open(Settings.ACTION_USAGE_ACCESS_SETTINGS, false));
+        choice("Edge handle", "Swipe the small tab inwards for recent apps. The panel also has a button.",
+            new String[]{"Off", "Right", "Left"}, prefs().getInt("handle", 1), i -> prefs().edit().putInt("handle", i).apply());
+        if (Build.VERSION.SDK_INT >= 30) {
+            LinearLayout row = row();
+            row.setBackground(shape(card, 22));
+            words(row, "App previews", "Small pictures, kept in memory only");
+            Switch toggle = new Switch(this);
+            toggle.setChecked(prefs().getBoolean("previews", true));
+            toggle.setOnCheckedChangeListener((b, on) -> {
+                prefs().edit().putBoolean("previews", on).apply();
+                if (!on) Recents.previews.evictAll();
+            });
+            row.addView(toggle);
+            add(page, row, -1, -2, 8);
+        }
+    }
+
     private void statusBar() {
         LinearLayout row = row();
         row.setBackground(shape(card, 22));
@@ -470,6 +495,10 @@ public class MainActivity extends Activity implements PanelView.Host {
         build(true);
     }
     @Override public void power() { Toast.makeText(this, "Power menu works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
+    @Override public void recents() {
+        if (PanelService.on()) PanelService.showRecents();
+        else Toast.makeText(this, "Turn on the panel first (step 1)", Toast.LENGTH_SHORT).show();
+    }
     @Override public void lock() { Toast.makeText(this, "Lock works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
     @Override public void screenshot() { Toast.makeText(this, "Screenshot works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
 

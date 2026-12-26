@@ -27,7 +27,7 @@ import java.util.concurrent.Executors;
 
 /** Paints what the engine lays out and passes touches to it. */
 final class PanelView extends View implements Painter.Source {
-    interface Host { void close(); void power(); void screenshot(); void lock(); }
+    interface Host { void close(); void power(); void screenshot(); void lock(); void recents(); }
 
     /** Everything read from Android in one go, off the main thread. */
     private static final class Snapshot {
@@ -204,7 +204,8 @@ final class PanelView extends View implements Painter.Source {
 
     private void sendMode() {
         int height = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
-        Native.mode(engine, full, view, height / scale());
+        // the split screens already show one thing each, so only the combined view goes side by side
+        Native.mode(engine, full, view, height / scale(), wide());
     }
 
     void setFull(boolean value) {
@@ -289,12 +290,19 @@ final class PanelView extends View implements Painter.Source {
         super.onDetachedFromWindow();
     }
 
-    /** Pixels per dp of the 390-wide design; short (landscape) screens get a narrower sheet. */
+    private int screenWidth() { return getWidth() > 0 ? getWidth() : getResources().getDisplayMetrics().widthPixels; }
+    private int screenHeight() { return getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels; }
+
+    private boolean wide() { return view == 0 && screenWidth() > screenHeight(); }
+
+    /** Width of the design: two 390 columns side by side in landscape. */
+    private int units() { return wide() ? 780 : 390; }
+
+    /** Pixels per dp of the design. */
     private float scale() {
-        android.util.DisplayMetrics d = getResources().getDisplayMetrics();
-        int w = getWidth() > 0 ? getWidth() : d.widthPixels;
-        int h = getHeight() > 0 ? getHeight() : d.heightPixels;
-        return Math.min(w / 390f, h / 700f);
+        int w = screenWidth(), h = screenHeight();
+        // the split screens in landscape are one column that scrolls
+        return Math.min(w / (float) units(), h / (w > h ? 530f : 700f));
     }
 
     int sheetHeight() {
@@ -304,7 +312,7 @@ final class PanelView extends View implements Painter.Source {
         return Math.round((height > 0 ? height : 600) * scale());
     }
 
-    private float left() { return (getWidth() - 390 * scale()) / 2f; }
+    private float left() { return (getWidth() - units() * scale()) / 2f; }
 
     void setProgress(float value) {
         progress = Math.max(0, Math.min(1, value));
@@ -453,6 +461,8 @@ final class PanelView extends View implements Painter.Source {
         } else if (action == 62) {
             getContext().startActivity(new Intent(getContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             closeSoon();
+        } else if (action == 64) {
+            post(host::recents);
         } else if (action == 70 || action == 71) {
             openList(action - 69);
         } else if (action == 72) {

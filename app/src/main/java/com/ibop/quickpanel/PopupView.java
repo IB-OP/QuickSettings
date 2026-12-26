@@ -46,7 +46,8 @@ final class PopupView extends View implements Painter.Source {
 
     private float scale() {
         android.util.DisplayMetrics d = getResources().getDisplayMetrics();
-        return Math.min(d.widthPixels, d.heightPixels) / 390f;
+        // smaller in landscape, where a card at full size would cover half the screen
+        return Math.min(d.widthPixels, d.heightPixels) / (d.widthPixels > d.heightPixels ? 520f : 390f);
     }
 
     int startHeight() { return Math.round((attached ? 220 : 110) * scale()); }

@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.content.*;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.view.*;
@@ -14,6 +15,11 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     private WindowManager windows;
     private View trigger;
     private PanelView panel;
+    private RecentsView recents;
+    private View handle;
+    /** The app on screen, for its preview. */
+    private String current = "";
+    private final Runnable snap = () -> capture(current, null);
     private View watcher;
     private TileTapper tapper;
     private static PanelService running;
@@ -93,9 +99,10 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final SharedPreferences.OnSharedPreferenceChangeListener settings = (prefs, key) -> {
         if ("right_only".equals(key) || "mode".equals(key) || "statusbar".equals(key) || "theme".equals(key)) resetTrigger();
+        if ("handle".equals(key)) addHandle();
     };
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { removePanel(); removePopup(); }
+        @Override public void onReceive(Context context, Intent intent) { removePanel(); removePopup(); removeRecents(); }
     };
 
     @Override protected void onServiceConnected() {
@@ -103,6 +110,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         tapper = new TileTapper(this);
         running = this;
         addTrigger();
+        addHandle();
         getSharedPreferences("panel", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settings);
         registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
     }
@@ -218,6 +226,67 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         return left == notificationsLeft ? 1 : 2;
     }
 
+    // ---- recent apps
+
+    private void addHandle() {
+        if (handle != null) { windows.removeView(handle); handle = null; }
+        // 0 off, 1 right, 2 left
+        int side = getSharedPreferences("panel", MODE_PRIVATE).getInt("handle", 1);
+        if (side == 0) return;
+        float d = getResources().getDisplayMetrics().density;
+        handle = new EdgeHandle(this, side == 1, this::recents);
+        WindowManager.LayoutParams p = params((int) (16 * d), (int) (110 * d), 0);
+        p.gravity = (side == 1 ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL;
+        p.y = (int) (80 * d);
+        windows.addView(handle, p);
+    }
+
+    static void showRecents() {
+        PanelService s = running;
+        if (s != null) s.handler.post(s::recents);
+    }
+
+    @Override public void recents() {
+        if (recents != null || getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
+        boolean overPanel = panel != null;
+        removePanel();
+        removePopup();
+        // a fresh picture of the app being left, taken before we cover it
+        if (overPanel) handler.postDelayed(this::openRecents, 60);
+        else capture(current, this::openRecents);
+    }
+
+    private void openRecents() {
+        if (recents != null) return;
+        recents = new RecentsView(this, this::removeRecents);
+        windows.addView(recents, params(-1, -1, 0));
+    }
+
+    private void removeRecents() {
+        if (recents != null) { windows.removeView(recents); recents = null; }
+    }
+
+    /** Keeps a small picture of `app` in memory. `then` runs whether or not one could be taken. */
+    private void capture(String app, Runnable then) {
+        boolean wanted = Build.VERSION.SDK_INT >= 30 && !app.isEmpty() && panel == null && recents == null
+            && getSharedPreferences("panel", MODE_PRIVATE).getBoolean("previews", true)
+            && Recents.allowed(this) && !getSystemService(KeyguardManager.class).isKeyguardLocked();
+        if (!wanted) { if (then != null) then.run(); return; }
+        takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+            @Override public void onSuccess(ScreenshotResult result) {
+                try (android.hardware.HardwareBuffer buffer = result.getHardwareBuffer()) {
+                    Bitmap full = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+                    if (full != null && app.equals(current)) {
+                        Bitmap copy = full.copy(Bitmap.Config.ARGB_8888, false);
+                        Recents.previews.put(app, Bitmap.createScaledBitmap(copy, copy.getWidth() / 3, copy.getHeight() / 3, true));
+                    }
+                }
+                if (then != null) then.run();
+            }
+            @Override public void onFailure(int code) { if (then != null) then.run(); }
+        });
+    }
+
     private void show(int view) {
         removePopup();
         if (panel != null) { removePanel(); }
@@ -244,7 +313,9 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         super.onConfigurationChanged(config);
         removePanel();
         removePopup();
+        removeRecents();
         resetTrigger();
+        addHandle();
     }
 
     @Override public void power() { removePanel(); performGlobalAction(GLOBAL_ACTION_POWER_DIALOG); }
@@ -255,12 +326,27 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         v.post(() -> { removePanel(); trigger.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT), 400); });
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || event.getPackageName() == null) return;
+        String app = event.getPackageName().toString();
+        // keyboards, dialogs and the shade are not apps one switches between
+        if (app.equals(getPackageName()) || getPackageManager().getLaunchIntentForPackage(app) == null) {
+            if (app.equals(Recents.launcher(this))) { current = ""; handler.removeCallbacks(snap); }
+            return;
+        }
+        current = app.equals(Recents.launcher(this)) ? "" : app;
+        // once it has had time to draw itself
+        handler.removeCallbacks(snap);
+        handler.postDelayed(snap, 1500);
+    }
     @Override public void onInterrupt() { }
 
     @Override public void onDestroy() {
         running = null;
         if (tapper != null) tapper.cancel();
+        handler.removeCallbacks(snap);
+        removeRecents();
+        if (handle != null) { windows.removeView(handle); handle = null; }
         removePopup();
         removePanel();
         if (trigger != null) {

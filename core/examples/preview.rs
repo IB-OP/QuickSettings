@@ -53,7 +53,7 @@ fn sample(src: i32) -> String {
 }
 fn render(p: &Panel, name: &str, font: &FontVec, icons: &[Option<Path>]) {
     let s = 2.0f32;
-    let mut pm = Pixmap::new(780, (p.height() * s) as u32).unwrap();
+    let mut pm = Pixmap::new((p.width() * s) as u32, (p.height() * s) as u32).unwrap();
     pm.fill(Color::from_rgba8(60, 80, 110, 255));
     let cmd = p.frame();
     let mut clips: Vec<Mask> = Vec::new();
@@ -183,6 +183,12 @@ fn main() {
         settle(&mut q);
         render(&q, &format!("{dir}/{name}"), &font, &icons);
     }
+    let mut w = Panel::default();
+    w.dark = true; w.wide = true; w.full_height = 530.0; w.has_media = true; w.has_ssid = true;
+    w.set_state(0b1_0001_0011, true);
+    w.set_rows(0, &[1, 2, 3], &[note, note, note]);
+    settle(&mut w);
+    render(&w, &format!("{dir}/wide"), &font, &icons);
     let mut pop = Panel::default();
     pop.popup = true; pop.dark = true;
     pop.set_rows(0, &[1], &[note]);

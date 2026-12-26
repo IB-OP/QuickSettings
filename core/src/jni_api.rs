@@ -25,8 +25,9 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_popup(_e: JNIEnv, _c: JCl
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ibop_quickpanel_Native_mode(_e: JNIEnv, _c: JClass, h: jlong, full: jboolean, view: jint, full_height: jfloat) {
+pub extern "system" fn Java_com_ibop_quickpanel_Native_mode(_e: JNIEnv, _c: JClass, h: jlong, full: jboolean, view: jint, full_height: jfloat, wide: jboolean) {
     let p = unsafe { panel(h) };
+    p.wide = wide != 0;
     p.full = full != 0;
     p.view = view;
     p.full_height = full_height;

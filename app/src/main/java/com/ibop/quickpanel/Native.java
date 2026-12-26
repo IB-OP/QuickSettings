@@ -8,7 +8,7 @@ final class Native {
     static native long create();
     static native void popup(long h, boolean attached, float inset);
     static native void destroy(long h);
-    static native void mode(long h, boolean full, int view, float fullHeight);
+    static native void mode(long h, boolean full, int view, float fullHeight, boolean wide);
     static native boolean isFull(long h);
     static native void state(long h, int mask, float brightness, float volume, float progress, int flags, int accent, float maxHeight, boolean snap);
     static native void opened(long h);
