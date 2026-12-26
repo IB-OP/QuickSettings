@@ -19,6 +19,7 @@ pub const NEXT: i32 = 52;
 pub const SETTINGS: i32 = 60;
 pub const POWER: i32 = 61;
 pub const EDIT: i32 = 62;
+pub const NOTIFICATIONS: i32 = 63;
 pub const CLOSE: i32 = 99;
 
 /// Order must match Controls.java
@@ -48,17 +49,20 @@ impl R {
     fn has(&self, x: f32, y: f32) -> bool { x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h }
 }
 
-const BRIGHT: R = R { x: 16.0, y: 124.0, w: 358.0, h: 56.0 };
-const EDIT_BTN: R = R { x: 334.0, y: 476.0, w: 44.0, h: 34.0 };
-const MEDIA: R = R { x: 16.0, y: 514.0, w: 358.0, h: 124.0 };
-const PLAY_BTN: R = R { x: 306.0, y: 556.0, w: 52.0, h: 52.0 };
-const PREV_BTN: R = R { x: 218.0, y: 560.0, w: 44.0, h: 44.0 };
-const NEXT_BTN: R = R { x: 262.0, y: 560.0, w: 44.0, h: 44.0 };
+const BRIGHT: R = R { x: 16.0, y: 58.0, w: 358.0, h: 56.0 };
+const NOTIF_BTN: R = R { x: 16.0, y: 392.0, w: 140.0, h: 44.0 };
+const EDIT_BTN: R = R { x: 226.0, y: 392.0, w: 44.0, h: 44.0 };
+const SETTINGS_BTN: R = R { x: 278.0, y: 392.0, w: 44.0, h: 44.0 };
+const POWER_BTN: R = R { x: 330.0, y: 392.0, w: 44.0, h: 44.0 };
+const MEDIA: R = R { x: 16.0, y: 448.0, w: 358.0, h: 84.0 };
+const PLAY_BTN: R = R { x: 310.0, y: 466.0, w: 48.0, h: 48.0 };
+const PREV_BTN: R = R { x: 222.0, y: 468.0, w: 44.0, h: 44.0 };
+const NEXT_BTN: R = R { x: 266.0, y: 468.0, w: 44.0, h: 44.0 };
 
 pub fn tile_rect(i: usize) -> R {
     let col = (358.0 - 24.0) / 4.0;
     let (c, row, span) = if i < WIDE { ((i % 2) * 2, i / 2, 2) } else { ((i - WIDE) % 4, 2 + (i - WIDE) / 4, 1) };
-    R { x: 16.0 + c as f32 * (col + 8.0), y: 192.0 + row as f32 * 72.0, w: col * span as f32 + 8.0 * (span - 1) as f32, h: 64.0 }
+    R { x: 16.0 + c as f32 * (col + 8.0), y: 126.0 + row as f32 * 66.0, w: col * span as f32 + 8.0 * (span - 1) as f32, h: 58.0 }
 }
 
 struct Theme { scrim: Color, text: Color, off: Color, accent: Color, on: Color, chip: Color, chip_fg: Color, media: [u32; 3], button: Color }
@@ -82,7 +86,6 @@ pub struct Panel {
     pub brightness: f32,
     pub playing: bool,
     pub dark: bool,
-    pub blur: bool,
     pub accent: u32,
     /// time, date, status, wifi name, title, artist
     pub text: [String; 6],
@@ -98,7 +101,7 @@ impl Panel {
     pub fn new(font: Vec<u8>) -> Option<Panel> {
         Some(Panel {
             font: FontVec::try_from_vec(font).ok()?,
-            mask: 0, brightness: 0.5, playing: false, dark: false, blur: true, accent: 0,
+            mask: 0, brightness: 0.5, playing: false, dark: false, accent: 0,
             text: Default::default(), anim: [0.0; 12], pressed: None, drag: false,
             start: (0.0, 0.0), moved: false, long_fired: false,
         })
@@ -127,14 +130,23 @@ impl Panel {
         moving
     }
 
-    fn hit(&self, x: f32, y: f32, height: f32) -> i32 {
+    fn has_media(&self) -> bool { self.playing || !self.text[4].is_empty() }
+
+    /// The panel only covers this much of the screen (dp).
+    pub fn height(&self) -> f32 { if self.has_media() { 556.0 } else { 460.0 } }
+
+    fn hit(&self, x: f32, y: f32) -> i32 {
         for i in 0..12 { if tile_rect(i).has(x, y) { return TILE + i as i32; } }
-        if PLAY_BTN.has(x, y) { return PLAY; }
-        if PREV_BTN.has(x, y) { return PREV; }
-        if NEXT_BTN.has(x, y) { return NEXT; }
+        if self.has_media() {
+            if PLAY_BTN.has(x, y) { return PLAY; }
+            if PREV_BTN.has(x, y) { return PREV; }
+            if NEXT_BTN.has(x, y) { return NEXT; }
+        }
+        if NOTIF_BTN.has(x, y) { return NOTIFICATIONS; }
         if EDIT_BTN.has(x, y) { return EDIT; }
-        if (R { x: 278.0, y: height - 60.0, w: 44.0, h: 44.0 }).has(x, y) { return SETTINGS; }
-        if (R { x: 330.0, y: height - 60.0, w: 44.0, h: 44.0 }).has(x, y) { return POWER; }
+        if SETTINGS_BTN.has(x, y) { return SETTINGS; }
+        if POWER_BTN.has(x, y) { return POWER; }
+        if x < 0.0 || x > 390.0 || y > self.height() { return CLOSE; }
         NONE
     }
 
@@ -143,14 +155,14 @@ impl Panel {
         BRIGHTNESS
     }
 
-    pub fn touch(&mut self, kind: i32, x: f32, y: f32, height: f32) -> i32 {
+    pub fn touch(&mut self, kind: i32, x: f32, y: f32) -> i32 {
         match kind {
             DOWN => {
                 self.start = (x, y);
                 self.moved = false;
                 self.long_fired = false;
                 if BRIGHT.has(x, y) { self.drag = true; return self.slide(x); }
-                let h = self.hit(x, y, height);
+                let h = self.hit(x, y);
                 self.pressed = (h != NONE).then_some(h);
                 NONE
             }
@@ -166,7 +178,7 @@ impl Panel {
                 let was_drag = std::mem::take(&mut self.drag);
                 let p = self.pressed.take();
                 if was_drag || self.long_fired { return NONE; }
-                if self.start.1 - y > 90.0 { return CLOSE; }
+                if self.start.1 - y > 60.0 { return CLOSE; }
                 if self.moved { return NONE; }
                 p.unwrap_or(NONE)
             }
@@ -190,33 +202,34 @@ impl Panel {
         let ink = 0x1f1a26;
         let on = if luminance(a) > 0.36 { ink } else { 0xffffff };
         let (scrim, text, off) = if self.dark {
-            (rgb(0x16121c, if self.blur { 190 } else { 245 }), rgb(0xf1ecf7, 255), rgb(0xffffff, 30))
+            (rgb(0x16121c, 250), rgb(0xf1ecf7, 255), rgb(0xffffff, 30))
         } else {
-            (rgb(0xe4d5e6, if self.blur { 180 } else { 245 }), rgb(ink, 255), rgb(0xffffff, 170))
+            (rgb(0xe4d5e6, 250), rgb(ink, 255), rgb(0xffffff, 170))
         };
         Theme { scrim, text, off, accent: rgb(a, 255), on: rgb(on, 255), chip: rgb(mix(a, 0xffffff, 0.72), 255), chip_fg: rgb(ink, 255),
             media: [mix(a, 0, 0.72), mix(a, 0, 0.45), mix(a, 0, 0.15)], button: rgb(mix(a, 0xffffff, 0.65), 255) }
     }
 
-    /// `pm` covers the whole screen; `s` is pixels per dp.
+    /// `pm` is exactly the sheet: 390 x height() dp at `s` pixels per dp.
     pub fn draw(&self, pm: &mut Pixmap, s: f32) {
         let t = self.theme();
-        let height = pm.height() as f32 / s;
-        pm.fill(t.scrim);
+        pm.fill(Color::TRANSPARENT);
         let mut c = Canvas { pm, s, font: &self.font };
+        c.rrect(R { x: 0.0, y: 0.0, w: 390.0, h: self.height() }, [0.0, 0.0, 30.0, 30.0], t.scrim);
 
-        c.text(&self.text[0], 22.0, 70.0, 42.0, t.text, false, 300.0);
-        c.text(&self.text[1], 22.0, 100.0, 13.0, t.text, true, 220.0);
+        c.text(&self.text[0], 22.0, 44.0, 24.0, t.text, false, 140.0);
+        let tw = c.width(&self.text[0], 24.0);
+        c.text(&self.text[1], 34.0 + tw, 44.0, 13.0, t.text, true, 150.0);
         let w = c.width(&self.text[2], 13.0);
-        c.text(&self.text[2], 368.0 - w, 100.0, 13.0, t.text, true, 200.0);
+        c.text(&self.text[2], 368.0 - w, 44.0, 13.0, t.text, true, 100.0);
 
         // split brightness slider
         let split = BRIGHT.x + (BRIGHT.w * self.brightness).clamp(20.0, BRIGHT.w - 20.0);
-        c.rrect(R { x: BRIGHT.x, y: 132.0, w: split - BRIGHT.x - 6.0, h: 40.0 }, [14.0, 4.0, 4.0, 14.0], t.accent);
-        c.rrect(R { x: split + 6.0, y: 132.0, w: (BRIGHT.x + BRIGHT.w - split - 6.0).max(0.0), h: 40.0 }, [4.0, 14.0, 14.0, 4.0], t.off);
+        c.rrect(R { x: BRIGHT.x, y: 66.0, w: split - BRIGHT.x - 6.0, h: 40.0 }, [14.0, 4.0, 4.0, 14.0], t.accent);
+        c.rrect(R { x: split + 6.0, y: 66.0, w: (BRIGHT.x + BRIGHT.w - split - 6.0).max(0.0), h: 40.0 }, [4.0, 14.0, 14.0, 4.0], t.off);
         c.rrect(R { x: split - 2.0, y: BRIGHT.y, w: 4.0, h: BRIGHT.h }, [2.0; 4], t.accent);
         let sun = if split > 340.0 { t.on } else { t.text };
-        c.icon("M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2", 340.0, 141.0, 22.0, sun, false);
+        c.icon("M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2", 340.0, 75.0, 22.0, sun, false);
 
         for i in 0..12 {
             let mut r = tile_rect(i);
@@ -225,7 +238,7 @@ impl Panel {
             let on = (self.mask >> i) & 1 == 1;
             let wide = i < WIDE;
             let full = i == 0 || !wide;
-            let radius = [(r.h / 2.0) + (20.0 - r.h / 2.0) * a; 4];
+            let radius = [(r.h / 2.0) + (18.0 - r.h / 2.0) * a; 4];
             c.rrect(r, radius, t.off);
             if full && a > 0.0 {
                 let mut col = t.accent;
@@ -234,10 +247,10 @@ impl Panel {
             }
             let fg = if full && on { t.on } else { t.text };
             if wide {
-                let chip = R { x: r.x + 10.0, y: r.y + (r.h - 44.0) / 2.0, w: 44.0, h: 44.0 };
-                let cr = [22.0 - 8.0 * a; 4];
+                let chip = R { x: r.x + 10.0, y: r.y + (r.h - 42.0) / 2.0, w: 42.0, h: 42.0 };
+                let cr = [21.0 - 8.0 * a; 4];
                 let ic = if !on { fg } else if i == 0 { c.rrect(chip, cr, t.chip); t.chip_fg } else { c.rrect(chip, cr, t.accent); t.on };
-                c.icon(ICONS[i], chip.x + 11.0, chip.y + 11.0, 22.0, ic, false);
+                c.icon(ICONS[i], chip.x + 10.0, chip.y + 10.0, 22.0, ic, false);
                 let sub = if !on { "Off" } else if i == 0 && !self.text[3].is_empty() { &self.text[3] } else { "On" };
                 let tx = r.x + 62.0;
                 c.text(LABELS[i], tx, r.y + r.h / 2.0 - 3.0, 13.0, fg, true, r.x + r.w - tx - 8.0);
@@ -247,32 +260,29 @@ impl Panel {
             }
         }
 
-        // page dot and edit
-        c.rrect(R { x: 188.0, y: 489.0, w: 14.0, h: 7.0 }, [3.5; 4], t.text);
-        c.icon("M3 17v4h4L18 10l-4-4zM15 5l4 4 2-2-4-4z", 350.0, 483.0, 18.0, t.text, true);
+        c.rrect(NOTIF_BTN, [22.0; 4], t.off);
+        c.text("Notifications", 40.0, 419.0, 13.0, t.text, true, 110.0);
+        for (r, d, filled) in [(EDIT_BTN, "M3 17v4h4L18 10l-4-4zM15 5l4 4 2-2-4-4z", true), (SETTINGS_BTN, "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", false)] {
+            c.rrect(r, [22.0; 4], t.off);
+            c.icon(d, r.x + 12.0, r.y + 12.0, 20.0, t.text, filled);
+        }
+        c.rrect(POWER_BTN, [22.0; 4], t.accent);
+        c.icon("M12 3v9M7 6a8 8 0 1 0 10 0", POWER_BTN.x + 12.0, POWER_BTN.y + 12.0, 20.0, t.on, false);
 
-        // media card
-        c.gradient(MEDIA, 26.0, &t.media);
-        let white = rgb(0xffffff, 255);
-        let mint = t.button;
-        let ink = t.chip_fg;
-        c.rrect(R { x: 278.0, y: 526.0, w: 80.0, h: 20.0 }, [10.0; 4], mint);
-        c.text("This phone", 287.0, 540.0, 11.0, ink, true, 70.0);
-        let title = if self.text[4].is_empty() { "Nothing playing" } else { &self.text[4] };
-        c.text(title, 32.0, 580.0, 15.0, white, true, 180.0);
-        c.text(&self.text[5], 32.0, 600.0, 12.0, white, false, 180.0);
-        c.icon("M6 5h2v14H6zM20 5v14L9 12z", PREV_BTN.x + 12.0, PREV_BTN.y + 12.0, 20.0, white, true);
-        c.icon("M16 5h2v14h-2zM4 5l11 7-11 7z", NEXT_BTN.x + 12.0, NEXT_BTN.y + 12.0, 20.0, white, true);
-        c.rrect(PLAY_BTN, [if self.playing { 16.0 } else { 26.0 }; 4], mint);
-        let glyph = if self.playing { "M7 5h4v14H7zM13 5h4v14h-4z" } else { "M8 5l11 7-11 7z" };
-        c.icon(glyph, PLAY_BTN.x + 15.0, PLAY_BTN.y + 15.0, 22.0, ink, true);
-
-        // bottom row
-        let by = height - 60.0;
-        c.rrect(R { x: 278.0, y: by, w: 44.0, h: 44.0 }, [22.0; 4], t.off);
-        c.icon("M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", 290.0, by + 12.0, 20.0, t.text, false);
-        c.rrect(R { x: 330.0, y: by, w: 44.0, h: 44.0 }, [22.0; 4], t.accent);
-        c.icon("M12 3v9M7 6a8 8 0 1 0 10 0", 342.0, by + 12.0, 20.0, t.on, false);
+        if self.has_media() {
+            c.gradient(MEDIA, 24.0, &t.media);
+            let white = rgb(0xffffff, 255);
+            let title = if self.text[4].is_empty() { "Now playing" } else { &self.text[4] };
+            c.text(title, 32.0, 486.0, 15.0, white, true, 180.0);
+            c.text(&self.text[5], 32.0, 506.0, 12.0, white, false, 180.0);
+            c.icon("M6 5h2v14H6zM20 5v14L9 12z", PREV_BTN.x + 12.0, PREV_BTN.y + 12.0, 20.0, white, true);
+            c.icon("M16 5h2v14h-2zM4 5l11 7-11 7z", NEXT_BTN.x + 12.0, NEXT_BTN.y + 12.0, 20.0, white, true);
+            c.rrect(PLAY_BTN, [if self.playing { 15.0 } else { 24.0 }; 4], t.button);
+            let glyph = if self.playing { "M7 5h4v14H7zM13 5h4v14h-4z" } else { "M8 5l11 7-11 7z" };
+            c.icon(glyph, PLAY_BTN.x + 13.0, PLAY_BTN.y + 13.0, 22.0, t.chip_fg, true);
+        }
+        // grab handle
+        c.rrect(R { x: 177.0, y: self.height() - 12.0, w: 36.0, h: 4.0 }, [2.0; 4], t.text);
     }
 }
 
@@ -402,25 +412,38 @@ mod tests {
     fn panel() -> Panel {
         Panel::new(std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").unwrap()).unwrap()
     }
+    fn tap(p: &mut Panel, x: f32, y: f32) -> i32 {
+        p.touch(DOWN, x, y);
+        p.touch(UP, x, y)
+    }
     #[test]
     fn tap_long_press_slide_and_swipe() {
         let mut p = panel();
         for i in 0..12 {
             let r = tile_rect(i);
-            p.touch(DOWN, r.x + 5.0, r.y + 5.0, 844.0);
-            assert_eq!(p.touch(UP, r.x + 5.0, r.y + 5.0, 844.0), TILE + i as i32);
+            assert_eq!(tap(&mut p, r.x + 5.0, r.y + 5.0), TILE + i as i32);
         }
         let r = tile_rect(1);
-        p.touch(DOWN, r.x + 5.0, r.y + 5.0, 844.0);
+        p.touch(DOWN, r.x + 5.0, r.y + 5.0);
         assert_eq!(p.long_press(), TILE_LONG + 1);
-        assert_eq!(p.touch(UP, r.x + 5.0, r.y + 5.0, 844.0), NONE);
-        assert_eq!(p.touch(DOWN, 374.0, 150.0, 844.0), BRIGHTNESS);
+        assert_eq!(p.touch(UP, r.x + 5.0, r.y + 5.0), NONE);
+        assert_eq!(p.touch(DOWN, 374.0, 90.0), BRIGHTNESS);
         assert_eq!(p.brightness, 1.0);
-        p.touch(UP, 374.0, 150.0, 844.0);
-        p.touch(DOWN, 200.0, 700.0, 844.0);
-        p.touch(MOVE, 200.0, 560.0, 844.0);
-        assert_eq!(p.touch(UP, 200.0, 560.0, 844.0), CLOSE);
-        p.touch(DOWN, 350.0, 800.0, 844.0);
-        assert_eq!(p.touch(UP, 350.0, 800.0, 844.0), POWER);
+        p.touch(UP, 374.0, 90.0);
+        p.touch(DOWN, 200.0, 380.0);
+        p.touch(MOVE, 200.0, 280.0);
+        assert_eq!(p.touch(UP, 200.0, 280.0), CLOSE);
+        assert_eq!(tap(&mut p, 60.0, 410.0), NOTIFICATIONS);
+        assert_eq!(tap(&mut p, 350.0, 410.0), POWER);
+        assert_eq!(tap(&mut p, 200.0, 600.0), CLOSE);
+    }
+    #[test]
+    fn media_card_only_takes_room_when_something_plays() {
+        let mut p = panel();
+        assert_eq!(p.height(), 460.0);
+        assert_eq!(tap(&mut p, 330.0, 490.0), CLOSE);
+        p.playing = true;
+        assert_eq!(p.height(), 556.0);
+        assert_eq!(tap(&mut p, 330.0, 490.0), PLAY);
     }
 }

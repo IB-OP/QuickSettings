@@ -23,13 +23,12 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_destroy(_e: JNIEnv, _c: J
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ibop_quickpanel_Native_state(_e: JNIEnv, _c: JClass, h: jlong, mask: jint, brightness: jfloat, playing: jboolean, dark: jboolean, blur: jboolean, accent: jint, snap: jboolean) {
+pub extern "system" fn Java_com_ibop_quickpanel_Native_state(_e: JNIEnv, _c: JClass, h: jlong, mask: jint, brightness: jfloat, playing: jboolean, dark: jboolean, accent: jint, snap: jboolean) {
     let p = unsafe { &mut engine(h).panel };
     p.set_mask(mask as u32, snap != 0);
     p.brightness = brightness;
     p.playing = playing != 0;
     p.dark = dark != 0;
-    p.blur = blur != 0;
     p.accent = accent as u32;
 }
 
@@ -40,8 +39,8 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_text(mut env: JNIEnv, _c:
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_ibop_quickpanel_Native_touch(_e: JNIEnv, _c: JClass, h: jlong, kind: jint, x: jfloat, y: jfloat, height: jfloat) -> jint {
-    unsafe { engine(h) }.panel.touch(kind, x, y, height)
+pub extern "system" fn Java_com_ibop_quickpanel_Native_touch(_e: JNIEnv, _c: JClass, h: jlong, kind: jint, x: jfloat, y: jfloat) -> jint {
+    unsafe { engine(h) }.panel.touch(kind, x, y)
 }
 
 #[no_mangle]
@@ -65,9 +64,14 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_render(env: JNIEnv, _c: J
     if e.pm.as_ref().map_or(true, |p| p.width() != w || p.height() != ht) { e.pm = Pixmap::new(w, ht); }
     let Some(pm) = e.pm.as_mut() else { return 0 };
     let moving = e.panel.tick(dt);
-    // fit 390x720dp at least, so short screens still show the bottom row
-    let s = (w as f32 / 390.0).min(ht as f32 / 720.0);
+    let s = w as f32 / 390.0;
     e.panel.draw(pm, s);
     unsafe { std::ptr::copy_nonoverlapping(pm.data().as_ptr(), ptr, pm.data().len()) };
     moving as jboolean
+}
+
+/// Height of the sheet in dp; it changes when media starts or stops.
+#[no_mangle]
+pub extern "system" fn Java_com_ibop_quickpanel_Native_height(_e: JNIEnv, _c: JClass, h: jlong) -> jfloat {
+    unsafe { engine(h) }.panel.height()
 }

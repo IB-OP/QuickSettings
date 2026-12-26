@@ -19,11 +19,13 @@ import java.util.Locale;
 
 /** Shows what Rust draws and passes touches to it. */
 final class PanelView extends View {
-    interface Host { void close(); void power(); void screenshot(); }
+    interface Host { void close(); void power(); void screenshot(); void notifications(); }
 
     private final Host host;
     private final Controls controls;
-    private final boolean blur;
+    /** 0 is hidden above the screen, 1 is fully down. */
+    private float progress = 1;
+    private android.animation.ValueAnimator animator;
     private long engine;
     private Bitmap bitmap;
     private ByteBuffer buffer;
@@ -42,10 +44,9 @@ final class PanelView extends View {
         @Override public void run() { refresh(false); postDelayed(this, 700); }
     };
 
-    PanelView(Context context, Host host, boolean blur) {
+    PanelView(Context context, Host host) {
         super(context);
         this.host = host;
-        this.blur = blur;
         controls = new Controls(context);
         byte[] font = readFont();
         engine = font == null ? 0 : Native.create(font);
@@ -76,7 +77,7 @@ final class PanelView extends View {
             accent = getContext().getColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
         }
         float level = dragging ? Native.brightness(engine) : controls.brightness();
-        Native.state(engine, controls.mask(), level, Controls.playing(m), dark, blur, accent, snap);
+        Native.state(engine, controls.mask(), level, Controls.playing(m), dark, accent, snap);
         Date now = new Date();
         Native.text(engine, 0, android.text.format.DateFormat.getTimeFormat(getContext()).format(now));
         Native.text(engine, 1, new SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now));
@@ -101,28 +102,61 @@ final class PanelView extends View {
         super.onDetachedFromWindow();
     }
 
-    private float scale() { return Math.min(getWidth() / 390f, getHeight() / 720f); }
+    /** Pixels per dp of the 390-wide design; short (landscape) screens get a narrower sheet. */
+    private float scale() {
+        android.util.DisplayMetrics d = getResources().getDisplayMetrics();
+        int w = getWidth() > 0 ? getWidth() : d.widthPixels;
+        int h = getHeight() > 0 ? getHeight() : d.heightPixels;
+        return Math.min(w / 390f, h / 620f);
+    }
+
+    int sheetHeight() { return engine == 0 ? 1 : Math.round(Native.height(engine) * scale()); }
+
+    private float left() { return (getWidth() - Math.round(390 * scale())) / 2f; }
+
+    void setProgress(float value) {
+        progress = Math.max(0, Math.min(1, value));
+        invalidate();
+    }
+
+    /** Slides to open (1) or closed (0), then runs `done`. */
+    void slideTo(float target, Runnable done) {
+        if (animator != null) { animator.removeAllListeners(); animator.cancel(); }
+        animator = android.animation.ValueAnimator.ofFloat(progress, target);
+        animator.setDuration(220);
+        animator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+        animator.addUpdateListener(a -> setProgress((float) a.getAnimatedValue()));
+        if (done != null) {
+            animator.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) { post(done); }
+            });
+        }
+        animator.start();
+    }
 
     @Override protected void onDraw(Canvas canvas) {
         if (engine == 0 || getWidth() == 0 || getHeight() == 0) return;
-        if (bitmap == null || bitmap.getWidth() != getWidth() || bitmap.getHeight() != getHeight()) {
-            bitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
-            buffer = ByteBuffer.allocateDirect(getWidth() * getHeight() * 4);
+        int w = Math.round(390 * scale()), h = sheetHeight();
+        if (bitmap == null || bitmap.getWidth() != w || bitmap.getHeight() != h) {
+            bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            buffer = ByteBuffer.allocateDirect(w * h * 4);
         }
         long now = System.nanoTime();
         float dt = Math.min(0.05f, (now - lastFrame) / 1e9f);
         lastFrame = now;
-        boolean moving = Native.render(engine, buffer, getWidth(), getHeight(), dt);
+        boolean moving = Native.render(engine, buffer, w, h, dt);
         buffer.rewind();
         bitmap.copyPixelsFromBuffer(buffer);
-        canvas.drawBitmap(bitmap, 0, 0, null);
+        // a light dim below the sheet, so the app behind stays visible
+        canvas.drawColor(Color.argb(Math.round(90 * progress), 0, 0, 0));
+        canvas.drawBitmap(bitmap, left(), -(1 - progress) * h, null);
         if (moving) postInvalidateOnAnimation();
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (engine == 0) { host.close(); return true; }
         float s = scale();
-        float x = e.getX() / s, y = e.getY() / s;
+        float x = (e.getX() - left()) / s, y = e.getY() / s;
         int kind;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: kind = 0; postDelayed(longPress, 450); break;
@@ -130,7 +164,7 @@ final class PanelView extends View {
             case MotionEvent.ACTION_UP: kind = 2; removeCallbacks(longPress); break;
             default: kind = 3; removeCallbacks(longPress); break;
         }
-        int action = Native.touch(engine, kind, x, y, getHeight() / s);
+        int action = Native.touch(engine, kind, x, y);
         if (action == 1) {
             dragging = true;
             removeCallbacks(longPress);
@@ -157,11 +191,13 @@ final class PanelView extends View {
             controls.open(android.provider.Settings.ACTION_SETTINGS);
             closeSoon();
         } else if (action == 61) {
-            host.power();
+            post(host::power);
         } else if (action == 62) {
             getContext().startActivity(new android.content.Intent(getContext(), MainActivity.class)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
             closeSoon();
+        } else if (action == 63) {
+            post(host::notifications);
         } else if (action == 99) {
             closeSoon();
         }

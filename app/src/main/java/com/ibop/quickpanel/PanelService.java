@@ -1,20 +1,31 @@
 package com.ibop.quickpanel;
 
 import android.accessibilityservice.AccessibilityService;
+import android.app.KeyguardManager;
+import android.content.*;
+import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
 
-/** Keeps an invisible swipe strip at the top right and opens the panel from it. */
+/** Keeps an invisible strip over the status bar and pulls the panel down from it. */
 public class PanelService extends AccessibilityService implements PanelView.Host {
     private WindowManager windows;
     private View trigger;
     private PanelView panel;
+    private final SharedPreferences.OnSharedPreferenceChangeListener settings = (prefs, key) -> {
+        if ("right_only".equals(key)) resetTrigger();
+    };
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) { removePanel(); }
+    };
 
     @Override protected void onServiceConnected() {
         windows = getSystemService(WindowManager.class);
         addTrigger();
+        getSharedPreferences("panel", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settings);
+        registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
     }
 
     private WindowManager.LayoutParams params(int w, int h, int extraFlags) {
@@ -29,49 +40,103 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         return p;
     }
 
+    private int statusBarHeight() {
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        float d = getResources().getDisplayMetrics().density;
+        return id > 0 ? getResources().getDimensionPixelSize(id) : (int) (32 * d);
+    }
+
+    /** The strip over the status bar that takes the place of the system pull-down. */
     private void addTrigger() {
         float d = getResources().getDisplayMetrics().density;
         trigger = new View(this);
         final float[] startY = new float[1];
+        final boolean[] pulling = new boolean[1];
         trigger.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) startY[0] = e.getRawY();
-            if (e.getActionMasked() == MotionEvent.ACTION_MOVE && e.getRawY() - startY[0] > 24 * d) show();
+            float dy = e.getRawY() - startY[0];
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startY[0] = e.getRawY();
+                    pulling[0] = false;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!pulling[0] && dy > 8 * d) {
+                        // on the lock screen, leave the toggles to the system
+                        if (getSystemService(KeyguardManager.class).isKeyguardLocked()) {
+                            performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+                            return true;
+                        }
+                        pulling[0] = true;
+                        show();
+                    }
+                    if (pulling[0] && panel != null) panel.setProgress(dy / panel.sheetHeight());
+                    break;
+                default:
+                    if (pulling[0] && panel != null) {
+                        if (e.getActionMasked() == MotionEvent.ACTION_UP && dy > 60 * d) panel.slideTo(1, null);
+                        else close();
+                    }
+                    pulling[0] = false;
+            }
             return true;
         });
-        WindowManager.LayoutParams p = params((int) (130 * d), (int) (32 * d), 0);
+        boolean rightOnly = getSharedPreferences("panel", MODE_PRIVATE).getBoolean("right_only", false);
+        int width = rightOnly ? getResources().getDisplayMetrics().widthPixels / 2 : -1;
+        WindowManager.LayoutParams p = params(width, statusBarHeight(), 0);
         p.gravity = Gravity.TOP | Gravity.END;
         windows.addView(trigger, p);
     }
 
-    private void show() {
-        if (panel != null) return;
-        boolean blur = Build.VERSION.SDK_INT >= 31 && windows.isCrossWindowBlurEnabled();
-        panel = new PanelView(this, this, blur);
-        WindowManager.LayoutParams p = params(-1, -1, blur ? WindowManager.LayoutParams.FLAG_BLUR_BEHIND : 0);
-        if (blur) p.setBlurBehindRadius(90);
-        windows.addView(panel, p);
-        panel.setTranslationY(-80);
-        panel.setAlpha(0);
-        panel.animate().translationY(0).alpha(1).setDuration(220).start();
+    /** Re-adds the strip after its settings or the screen orientation change. */
+    private void resetTrigger() {
+        if (trigger != null) windows.removeView(trigger);
+        addTrigger();
     }
 
-    @Override public void close() {
+    private void show() {
+        if (panel != null) { removePanel(); }
+        panel = new PanelView(this, this);
+        panel.setProgress(0);
+        windows.addView(panel, params(-1, -1, 0));
+    }
+
+    private void removePanel() {
         if (panel != null) { windows.removeView(panel); panel = null; }
     }
 
-    @Override public void power() { close(); performGlobalAction(GLOBAL_ACTION_POWER_DIALOG); }
+    @Override public void close() {
+        PanelView closing = panel;
+        if (closing != null) closing.slideTo(0, () -> { if (panel == closing) removePanel(); });
+    }
+
+    @Override public void notifications() {
+        removePanel();
+        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        removePanel();
+        resetTrigger();
+    }
+
+    @Override public void power() { removePanel(); performGlobalAction(GLOBAL_ACTION_POWER_DIALOG); }
 
     @Override public void screenshot() {
         View v = panel;
         if (v == null || Build.VERSION.SDK_INT < 28) return;
-        v.post(() -> { close(); trigger.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT), 400); });
+        v.post(() -> { removePanel(); trigger.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT), 400); });
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { }
 
     @Override public void onDestroy() {
-        close();
+        removePanel();
+        if (trigger != null) {
+            getSharedPreferences("panel", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(settings);
+            unregisterReceiver(screenOff);
+        }
         if (trigger != null) { windows.removeView(trigger); trigger = null; }
         super.onDestroy();
     }

@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Quick Panel</string>
-    <string name="service_description">Shows the quick panel when you swipe down from the top right edge. It does not read your screen.</string>
+    <string name="service_description">Shows the quick panel when you swipe down from the top of the screen. It does not read your screen.</string>
 </resources>
