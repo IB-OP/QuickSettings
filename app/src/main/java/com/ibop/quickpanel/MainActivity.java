@@ -163,7 +163,8 @@ public class MainActivity extends Activity implements PanelView.Host {
 
         section("MAKE IT YOURS");
         accents();
-        swipeArea();
+        panelStyle();
+        if (prefs().getInt("mode", 0) != 2) swipeArea();
         popups();
 
         section("HELP");
@@ -214,15 +215,18 @@ public class MainActivity extends Activity implements PanelView.Host {
         a.setDuration(700);
         a.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
         a.start();
-        TextView preview = add(hero, text("Preview the panel", 15, 0xff1f1a26, true), -1, dp(50), 18);
-        preview.setGravity(Gravity.CENTER);
-        pressable(preview, shape(Color.WHITE, 25), () -> {
-            previewing = true;
-            PanelView view = new PanelView(this, this);
-            view.setProgress(0);
-            setContentView(view);
-            view.slideTo(1, null);
-        });
+        boolean split = prefs().getInt("mode", 0) == 2;
+        LinearLayout buttons = add(hero, new LinearLayout(this), -1, -2, 18);
+        String[] names = split ? new String[]{"Notifications", "Options"} : new String[]{"Preview the panel"};
+        for (int i = 0; i < names.length; i++) {
+            int which = split ? i + 1 : 0;
+            TextView preview = text(names[i], 15, 0xff1f1a26, true);
+            preview.setGravity(Gravity.CENTER);
+            pressable(preview, shape(Color.WHITE, 25), () -> preview(which));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(50), 1);
+            p.leftMargin = i == 0 ? 0 : dp(8);
+            buttons.addView(preview, p);
+        }
         add(page, hero, -1, -2, 0);
     }
 
@@ -290,28 +294,58 @@ public class MainActivity extends Activity implements PanelView.Host {
         add(page, box, -1, -2, 8);
     }
 
-    private void swipeArea() {
+    private void preview(int which) {
+        previewing = true;
+        PanelView view = new PanelView(this, this, which);
+        view.setProgress(0);
+        setContentView(view);
+        view.slideTo(1, null);
+    }
+
+    /** A card with a title and a row of choices, one of them selected. */
+    private void choice(String title, String note, String[] names, int selected, java.util.function.IntConsumer picked) {
         LinearLayout box = column();
         box.setPadding(dp(16), dp(14), dp(16), dp(16));
         box.setBackground(shape(card, 22));
-        box.addView(text("Swipe down area", 16, ink, true));
+        box.addView(text(title, 16, ink, true));
         LinearLayout pills = add(box, new LinearLayout(this), -1, -2, 10);
-        boolean right = prefs().getBoolean("right_only", false);
-        String[] names = {"Whole top edge", "Right half only"};
-        for (int i = 0; i < 2; i++) {
-            boolean on = right == (i == 1);
+        for (int i = 0; i < names.length; i++) {
+            boolean on = i == selected;
             TextView pill = text(names[i], 13, on ? onAccent() : ink, true);
             pill.setGravity(Gravity.CENTER);
-            boolean value = i == 1;
+            int value = i;
             pressable(pill, shape(on ? accent : dark ? 0x22ffffff : 0x14000000, 21), () -> {
-                prefs().edit().putBoolean("right_only", value).apply();
+                picked.accept(value);
                 build(false);
             });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
             p.leftMargin = i == 0 ? 0 : dp(8);
             pills.addView(pill, p);
         }
+        if (note != null) add(box, text(note, 12, dim, false), -1, -2, 8);
         add(page, box, -1, -2, 8);
+    }
+
+    private void panelStyle() {
+        int mode = prefs().getInt("mode", 0);
+        String[] notes = {
+            "Opens part way. Pull further for full screen.",
+            "Always opens full screen.",
+            "Full screen, with notifications and options on their own screens.",
+        };
+        choice("Panel style", notes[mode], new String[]{"Sheet", "Full screen", "Split"}, mode,
+            i -> prefs().edit().putInt("mode", i).apply());
+        if (mode == 2) {
+            boolean left = prefs().getBoolean("notifications_left", true);
+            choice("Notifications open from", "Options open from the other side of the top edge.",
+                new String[]{"Left side", "Right side"}, left ? 0 : 1,
+                i -> prefs().edit().putBoolean("notifications_left", i == 0).apply());
+        }
+    }
+
+    private void swipeArea() {
+        choice("Swipe down area", null, new String[]{"Whole top edge", "Right half only"},
+            prefs().getBoolean("right_only", false) ? 1 : 0, i -> prefs().edit().putBoolean("right_only", i == 1).apply());
     }
 
     private void popups() {

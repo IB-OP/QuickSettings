@@ -22,6 +22,20 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_popup(_e: JNIEnv, _c: JCl
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_ibop_quickpanel_Native_mode(_e: JNIEnv, _c: JClass, h: jlong, full: jboolean, view: jint, full_height: jfloat) {
+    let p = unsafe { panel(h) };
+    p.full = full != 0;
+    p.view = view;
+    p.full_height = full_height;
+}
+
+/// True once the sheet is full screen, however it got there.
+#[no_mangle]
+pub extern "system" fn Java_com_ibop_quickpanel_Native_isFull(_e: JNIEnv, _c: JClass, h: jlong) -> jboolean {
+    unsafe { panel(h) }.full as jboolean
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_ibop_quickpanel_Native_destroy(_e: JNIEnv, _c: JClass, h: jlong) {
     if h != 0 { unsafe { drop(Box::from_raw(h as *mut Panel)) } }
 }

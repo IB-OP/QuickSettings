@@ -58,6 +58,9 @@ final class PanelView extends View implements Painter.Source {
     private long lastFrame;
     private boolean dragging, loading, again, started;
     private int ticks;
+    /** 0 everything, 1 notifications only, 2 controls only. */
+    private final int view;
+    private boolean full;
 
     private final Runnable longPress = () -> {
         if (engine == 0) return;
@@ -76,11 +79,15 @@ final class PanelView extends View implements Painter.Source {
         }
     };
 
-    PanelView(Context context, Host host) {
+    PanelView(Context context, Host host, int view) {
         super(context);
+        this.view = view;
+        // "mode": 0 sheet, 1 full screen, 2 split into notifications and controls
+        full = context.getSharedPreferences("panel", Context.MODE_PRIVATE).getInt("mode", 0) > 0;
         this.host = host;
         controls = new Controls(context);
         engine = Native.create();
+        sendMode();
         setContentDescription("Quick panel");
     }
 
@@ -188,7 +195,28 @@ final class PanelView extends View implements Painter.Source {
         invalidate();
     }
 
+    private void sendMode() {
+        int height = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
+        Native.mode(engine, full, view, height / scale());
+    }
+
+    void setFull(boolean value) {
+        if (engine == 0 || value == full) return;
+        full = value;
+        sendMode();
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        invalidate();
+    }
+
+    @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w, h, oldW, oldH);
+        if (engine != 0 && started) { sendMode(); invalidate(); }
+    }
+
     private void push(boolean snap) {
+        // the engine may have been pulled out to full screen by a touch
+        if (started) full |= Native.isFull(engine);
+        sendMode();
         Snapshot s = now;
         float level = dragging ? Native.get(engine, 0) : s.brightness;
         float volume = dragging ? Native.get(engine, 1) : s.volume;
@@ -343,6 +371,7 @@ final class PanelView extends View implements Painter.Source {
             default: kind = 3; removeCallbacks(longPress); break;
         }
         int action = Native.touch(engine, kind, x, y, e.getEventTime());
+        if (action == 81) full = true;
         if (action != 0 && action != 1 && action != 2 && action != 99) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
         if (action != 0) handle(action);
         if (kind >= 2) {

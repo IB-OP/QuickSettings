@@ -153,3 +153,45 @@ fn scrolling_up_moves_the_controls_away_for_notifications() {
     let h = p.height();
     assert_eq!(drag(&mut p, (195.0, h - 8.0), (195.0, h - 140.0)), CLOSE);
 }
+
+#[test]
+fn pulling_further_makes_it_full_screen() {
+    let mut p = with_rows(1, NOTE);
+    p.full_height = 900.0;
+    let h = p.height();
+    assert!(h < 900.0);
+    p.touch(DOWN, 200.0, 250.0, 0);
+    p.touch(MOVE, 200.0, 300.0, 16);
+    p.touch(MOVE, 200.0, 380.0, 32);
+    assert!(p.height() > h + 100.0, "did not follow the finger");
+    assert_eq!(p.touch(UP, 200.0, 380.0, 48), EXPANDED_FULL);
+    settle(&mut p);
+    assert_eq!(p.height(), 900.0);
+    // and a swipe up still closes it
+    assert_eq!(drag(&mut p, (195.0, 890.0), (195.0, 700.0)), CLOSE);
+}
+
+#[test]
+fn split_screens_keep_notifications_and_controls_apart() {
+    let t = tile_rect(4);
+    let mut notes = with_rows(2, NOTE);
+    notes.view = NOTIFICATIONS;
+    notes.full = true;
+    settle(&mut notes);
+    assert!(notes.visible_rows()[0].1.y < 100.0);
+    assert_eq!(tap(&mut notes, 100.0, 120.0), ROW);
+    assert_ne!(tap(&mut notes, t.x + 5.0, t.y + 5.0), TILE + 4);
+    assert_eq!(notes.touch(DOWN, 200.0, 100.0, 0), NONE);
+    notes.touch(CANCEL, 200.0, 100.0, 0);
+    let h = notes.height();
+    assert_eq!(tap(&mut notes, 195.0, h - 40.0), NONE);
+    settle(&mut notes);
+    assert_eq!(notes.next_event(), CLEAR);
+
+    let mut controls = with_rows(2, NOTE);
+    controls.view = CONTROLS;
+    controls.full = true;
+    settle(&mut controls);
+    assert!(controls.visible_rows().is_empty());
+    assert_eq!(tap(&mut controls, t.x + 5.0, t.y + 5.0), TILE + 4);
+}

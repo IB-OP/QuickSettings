@@ -29,6 +29,13 @@ pub const DETAIL_DONE: i32 = 74;
 /// Handled inside the engine; Android only needs it for a haptic tick.
 pub const EXPANDED: i32 = 80;
 pub const CLOSE: i32 = 99;
+/// The sheet was pulled out to full screen; Android only needs it for a haptic tick.
+pub const EXPANDED_FULL: i32 = 81;
+
+// what the main view holds
+pub const ALL: i32 = 0;
+pub const NOTIFICATIONS: i32 = 1;
+pub const CONTROLS: i32 = 2;
 pub const TILE: i32 = 100; // + tile
 pub const TILE_LONG: i32 = 200; // + tile
 pub const ROW: i32 = 1000; // + row
@@ -223,7 +230,7 @@ fn luminance(c: u32) -> f32 {
 struct Theme { back: u32, text: u32, dim: u32, off: u32, card: u32, accent: u32, on: u32, chip: u32, chip_fg: u32 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Drag { Undecided, Brightness, Volume, Scroll, Page, Row(usize), Close }
+enum Drag { Undecided, Brightness, Volume, Scroll, Page, Row(usize), Expand, Close }
 
 /// Moves `v` a share of the way to `t`; true while it is still on the way.
 fn ease(v: &mut f32, t: f32, dt: f32, speed: f32, slack: f32) -> bool {
@@ -237,6 +244,11 @@ fn out_cubic(t: f32) -> f32 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) }
 pub struct Panel {
     /// a single floating notification card instead of the whole panel
     pub popup: bool,
+    /// covers the whole screen
+    pub full: bool,
+    pub full_height: f32,
+    /// ALL, NOTIFICATIONS or CONTROLS
+    pub view: i32,
     pub mask: u32,
     pub brightness: f32,
     pub volume: f32,
@@ -288,7 +300,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Panel {
         Panel {
-            popup: false, mask: 0, brightness: 0.5, volume: 0.5, progress: 0.0, playing: false, has_media: false, dark: false,
+            popup: false, full: false, full_height: 860.0, view: ALL, mask: 0, brightness: 0.5, volume: 0.5, progress: 0.0, playing: false, has_media: false, dark: false,
             no_internet: false, has_ssid: false, accent: 0, max_height: 760.0, page: 0, detail_on: false,
             detail: 0, list_kind: 1, rows: [Vec::new(), Vec::new()], loaded: [false; 2], scroll: 0.0, saved: 0.0, glide: None, velocity: 0.0,
             events: Vec::new(), anim: [0.0; 20], press: [0.0; 27], pressed: None, page_pos: 0.0, detail_t: 0.0,
@@ -354,20 +366,27 @@ impl Panel {
 
     fn list_top(&self) -> f32 {
         if self.popup { return 6.0; }
-        if self.detail != 0 { DETAIL_TOP } else { BUTTONS_Y + 56.0 + self.media_t * (MEDIA_H + 10.0) }
+        if self.detail != 0 { DETAIL_TOP } else { self.rows_start() }
     }
+    /// Where the notifications begin in the main view, before scrolling.
+    fn rows_start(&self) -> f32 {
+        if self.view == NOTIFICATIONS { HEADER + 6.0 } else { BUTTONS_Y + 56.0 + self.media_t * (MEDIA_H + 10.0) }
+    }
+    fn has_list(&self) -> bool { self.detail != 0 || self.view != CONTROLS }
     /// Top edge of the part that scrolls.
     fn view_top(&self) -> f32 {
         if self.popup { 0.0 } else if self.detail != 0 { DETAIL_TOP } else { HEADER }
     }
     /// How far the main view's controls have moved up.
     fn lift(&self) -> f32 { if self.detail == 0 { self.scroll } else { self.saved } }
-    fn footer(&self) -> f32 { if self.popup { 4.0 } else if self.detail != 0 { 74.0 } else { 26.0 } }
+    fn footer(&self) -> f32 { if self.popup { 4.0 } else if self.detail != 0 || self.view == NOTIFICATIONS { 74.0 } else { 26.0 } }
 
     fn content(&self) -> f32 {
+        if !self.has_list() { return 0.0; }
         self.rows[self.live()].iter().map(|w| w.h + GAP).sum()
     }
     fn settled_content(&self) -> f32 {
+        if !self.has_list() { return 0.0; }
         let l = self.live();
         let sum: f32 = self.rows[l].iter().filter(|w| w.gone == 0.0).map(|w| w.full_height() + GAP).sum();
         // room for the "nothing new" note
@@ -375,6 +394,7 @@ impl Panel {
     }
     /// The sheet never grows past max_height, so part of the screen stays free.
     fn target_height(&self) -> f32 {
+        if self.full && !self.popup { return self.full_height; }
         (self.list_top() + self.settled_content() + self.footer()).min(self.max_height)
     }
     pub fn height(&self) -> f32 { if self.height > 0.0 { self.height } else { self.target_height() } }
@@ -384,6 +404,7 @@ impl Panel {
 
     /// Rows of the list on screen as (index, rectangle).
     pub fn visible_rows(&self) -> Vec<(usize, R)> {
+        if !self.has_list() { return Vec::new(); }
         let (top, bottom) = (self.view_top(), self.list_bottom());
         let mut y = self.list_top() - self.scroll;
         let mut out = Vec::new();
@@ -485,7 +506,8 @@ impl Panel {
 
         let target = self.target_height();
         if self.height <= 0.0 { self.height = target; }
-        moving |= ease(&mut self.height, target, dt, 15.0, 0.6);
+        // while being pulled it follows the finger instead
+        if self.drag != Drag::Expand { moving |= ease(&mut self.height, target, dt, 15.0, 0.6); }
         moving
     }
 
@@ -510,6 +532,10 @@ impl Panel {
             if self.done_btn().has(x, y) { return DETAIL_DONE; }
             return NONE;
         }
+        if self.view == NOTIFICATIONS {
+            let clear = r(140.0, self.height() - 64.0, 110.0, 42.0);
+            return if clear.has(x, y) && !self.rows[0].is_empty() { CLEAR } else { NONE };
+        }
         if y < HEADER || y > self.list_bottom() { return NONE; }
         let y = y + self.scroll;
         for i in 0..20 {
@@ -528,7 +554,7 @@ impl Panel {
             }
             return NONE;
         }
-        if CLEAR_BTN.has(x, y) && !self.rows[0].is_empty() { return CLEAR; }
+        if self.view == ALL && CLEAR_BTN.has(x, y) && !self.rows[0].is_empty() { return CLEAR; }
         if EDIT_BTN.has(x, y) { return EDIT; }
         if SETTINGS_BTN.has(x, y) { return SETTINGS; }
         if POWER_BTN.has(x, y) { return POWER; }
@@ -555,7 +581,7 @@ impl Panel {
                 self.velocity = 0.0;
                 self.glide = None;
                 if flying { self.long_fired = true; return NONE; }
-                let controls = !self.popup && self.detail == 0 && y >= HEADER;
+                let controls = !self.popup && self.detail == 0 && self.view != NOTIFICATIONS && y >= HEADER;
                 if controls && BRIGHT.has(x, y + self.scroll) { self.drag = Drag::Brightness; return self.slide(x); }
                 if controls && VOL.has(x, y + self.scroll) { self.drag = Drag::Volume; return self.slide(x); }
                 let h = self.hit(x, y);
@@ -574,9 +600,12 @@ impl Panel {
                     } else if dx.abs() > dy.abs() {
                         match self.row_at(self.start.0, self.start.1) {
                             Some((i, _)) if self.detail == 0 && self.rows[0][i].flags & F_DISMISSIBLE != 0 => Drag::Row(i),
-                            _ if self.detail == 0 && inside && lifted >= SMALL_Y - 4.0 && lifted < BUTTONS_Y => Drag::Page,
+                            _ if self.detail == 0 && self.view != NOTIFICATIONS && inside && lifted >= SMALL_Y - 4.0 && lifted < BUTTONS_Y => Drag::Page,
                             _ => Drag::Close,
                         }
+                    } else if dy > 0.0 && self.scroll <= 0.5 && !self.full && self.detail == 0 {
+                        // already at the top, so pulling further stretches the sheet
+                        Drag::Expand
                     } else if inside && ((dy < 0.0 && self.scroll < self.max_scroll()) || (dy > 0.0 && self.scroll > 0.0)) {
                         self.grab_scroll = self.scroll;
                         Drag::Scroll
@@ -586,6 +615,11 @@ impl Panel {
                 }
                 let out = match self.drag {
                     Drag::Brightness | Drag::Volume => self.slide(x),
+                    Drag::Expand => {
+                        let base = self.target_height();
+                        self.height = (base + (y - self.start.1).max(0.0) * 1.6).min(self.full_height.max(base));
+                        NONE
+                    }
                     Drag::Scroll => {
                         let step = self.last.1 - y;
                         let max = self.max_scroll();
@@ -613,6 +647,7 @@ impl Panel {
                 let pressed = self.pressed.take();
                 let (dx, dy) = (x - self.start.0, y - self.start.1);
                 match drag {
+                    Drag::Expand if dy > 70.0 => { self.full = true; EXPANDED_FULL }
                     Drag::Row(i) => {
                         if let Some(w) = self.rows[0].get_mut(i) {
                             if dx.abs() > 100.0 { w.fling = dx.signum(); }
@@ -653,7 +688,7 @@ impl Panel {
         } else {
             (0..20).filter(|&i| i < WIDE || page_of(i) == self.page)
                 .map(|i| { let mut q = tile_rect(i); q.y -= self.scroll; q })
-                .find(|q| q.has(x, y) && y >= HEADER).filter(|_| self.detail == 0).map(|q| (q, 24.0))
+                .find(|q| q.has(x, y) && y >= HEADER).filter(|_| self.detail == 0 && self.view != NOTIFICATIONS).map(|q| (q, 24.0))
         };
         if let Some((q, radius)) = area { if hit != EXPANDED { self.ripple = Some((q, x, y, 0.0, radius)); } }
         if hit == EXPANDED {
@@ -664,7 +699,7 @@ impl Panel {
                     // bring the whole card into view, without pushing its top under the clock
                     let top = self.list_top() + self.rows[l][..i].iter().map(|w| w.h + GAP).sum::<f32>();
                     let end = top + self.rows[l][i].full_height() + GAP;
-                    let bottom = self.max_height - self.footer();
+                    let bottom = if self.full { self.full_height } else { self.max_height } - self.footer();
                     let want = (end - bottom).min(top - self.view_top() - 4.0);
                     if want > self.scroll { self.glide = Some(want); }
                 }
@@ -729,7 +764,9 @@ impl Panel {
             }
             return o.v;
         }
-        o.rect(r(0.0, 0.0, 390.0, h), [0.0, 0.0, 32.0, 32.0], t.back);
+        // corners square off as the sheet reaches the bottom of the screen
+        let radius = if self.full { (self.full_height - h).clamp(0.0, 32.0) } else { 32.0 };
+        o.rect(r(0.0, 0.0, 390.0, h), [0.0, 0.0, radius, radius], t.back);
         o.clip(r(0.0, 0.0, 390.0, h), 0.0);
 
         self.enter(&mut o, 0);
@@ -760,6 +797,18 @@ impl Panel {
         let lift = self.lift();
         let section = |o: &mut Out, k: usize| { self.enter(o, k); o.alpha *= fade; o.dx += shift; o.dy -= lift; };
 
+        if self.view == NOTIFICATIONS {
+            section(o, 1);
+            o.dy += lift;
+            self.draw_rows(o, t, 0);
+            if !self.rows[0].is_empty() {
+                let q = r(140.0, self.height() - 64.0, 110.0, 42.0);
+                o.round(q.inset(self.press[20] * 3.0), 21.0, t.off);
+                o.text(22, 195.0, q.y + 26.0, 13.0, t.text, true, 90.0, 1, 1);
+            }
+            o.restore();
+            return;
+        }
         // split sliders: brightness and volume
         section(o, 1);
         for (q, value, icon) in [(BRIGHT, self.shown[0], 20), (VOL, self.shown[1], 21)] {
@@ -793,7 +842,7 @@ impl Panel {
         }
 
         section(o, 5);
-        if !self.rows[0].is_empty() {
+        if self.view == ALL && !self.rows[0].is_empty() {
             let q = CLEAR_BTN.inset(self.press[20] * 3.0);
             o.round(q, 21.0, t.off);
             o.text(22, CLEAR_BTN.x + 55.0, BUTTONS_Y + 26.0, 13.0, t.text, true, 90.0, 1, 1);
@@ -830,7 +879,7 @@ impl Panel {
 
         section(o, 7);
         o.dy += lift;
-        self.draw_rows(o, t, 0);
+        if self.view == ALL { self.draw_rows(o, t, 0); }
         o.restore();
     }
 
@@ -883,9 +932,9 @@ impl Panel {
     fn draw_rows(&self, o: &mut Out, t: &Theme, list: usize) {
         let (ax, ay, aa) = (o.dx, o.dy, o.alpha);
         let live = list == self.live();
-        let first = if list == 1 { DETAIL_TOP } else { BUTTONS_Y + 56.0 + self.media_t * (MEDIA_H + 10.0) };
+        let first = if list == 1 { DETAIL_TOP } else { self.rows_start() };
         let top = if list == 1 { DETAIL_TOP } else { HEADER };
-        let footer = if list == 1 { 74.0 } else { 26.0 };
+        let footer = if list == 1 || self.view == NOTIFICATIONS { 74.0 } else { 26.0 };
         let bottom = (self.height() - footer).max(top);
         let scrolled = if list == 0 { self.lift() } else if live { self.scroll } else { 0.0 };
         o.clip(r(0.0, top, 390.0, bottom - top), 0.0);

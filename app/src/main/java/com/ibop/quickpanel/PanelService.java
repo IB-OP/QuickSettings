@@ -69,7 +69,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
 
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final SharedPreferences.OnSharedPreferenceChangeListener settings = (prefs, key) -> {
-        if ("right_only".equals(key)) resetTrigger();
+        if ("right_only".equals(key) || "mode".equals(key)) resetTrigger();
     };
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { removePanel(); removePopup(); }
@@ -106,13 +106,15 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     private void addTrigger() {
         float d = getResources().getDisplayMetrics().density;
         trigger = new View(this);
-        final float[] startY = new float[1];
+        final float[] startY = new float[1], startX = new float[1], travel = new float[1];
+        final boolean fullByDefault = mode() > 0;
         final boolean[] pulling = new boolean[1];
         trigger.setOnTouchListener((v, e) -> {
             float dy = e.getRawY() - startY[0];
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     startY[0] = e.getRawY();
+                    startX[0] = e.getRawX();
                     pulling[0] = false;
                     break;
                 case MotionEvent.ACTION_MOVE:
@@ -123,9 +125,14 @@ public class PanelService extends AccessibilityService implements PanelView.Host
                             return true;
                         }
                         pulling[0] = true;
-                        show();
+                        show(viewFor(startX[0]));
+                        travel[0] = panel.sheetHeight();
                     }
-                    if (pulling[0] && panel != null) panel.setProgress(dy / panel.sheetHeight());
+                    if (pulling[0] && panel != null) {
+                        panel.setProgress(dy / travel[0]);
+                        // keep pulling past the end of the sheet and it takes the whole screen
+                        if (!fullByDefault) panel.setFull(dy > travel[0] + 60 * d);
+                    }
                     break;
                 default:
                     if (pulling[0] && panel != null) {
@@ -136,7 +143,8 @@ public class PanelService extends AccessibilityService implements PanelView.Host
             }
             return true;
         });
-        boolean rightOnly = getSharedPreferences("panel", MODE_PRIVATE).getBoolean("right_only", false);
+        // split needs both halves of the edge
+        boolean rightOnly = mode() != 2 && getSharedPreferences("panel", MODE_PRIVATE).getBoolean("right_only", false);
         int width = rightOnly ? getResources().getDisplayMetrics().widthPixels / 2 : -1;
         WindowManager.LayoutParams p = params(width, statusBarHeight(), 0);
         p.gravity = Gravity.TOP | Gravity.END;
@@ -149,10 +157,20 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         addTrigger();
     }
 
-    private void show() {
+    private int mode() { return getSharedPreferences("panel", MODE_PRIVATE).getInt("mode", 0); }
+
+    /** Split screens: which half of the top edge the finger started on. */
+    private int viewFor(float x) {
+        if (mode() != 2) return 0;
+        boolean left = x < getResources().getDisplayMetrics().widthPixels / 2f;
+        boolean notificationsLeft = getSharedPreferences("panel", MODE_PRIVATE).getBoolean("notifications_left", true);
+        return left == notificationsLeft ? 1 : 2;
+    }
+
+    private void show(int view) {
         removePopup();
         if (panel != null) { removePanel(); }
-        panel = new PanelView(this, this);
+        panel = new PanelView(this, this, view);
         panel.setProgress(0);
         windows.addView(panel, params(-1, -1, 0));
     }
