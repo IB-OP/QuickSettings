@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothManager;
 import android.content.res.Configuration;
 import android.media.AudioManager;
 import android.net.wifi.ScanResult;
+import android.net.wifi.WifiInfo;
 import android.nfc.NfcAdapter;
 import android.os.Build;
 import android.os.PowerManager;
