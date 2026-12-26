@@ -12,7 +12,8 @@ import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.net.wifi.WifiManager;
-import android.net.wifi.WifiInfo;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -123,6 +124,18 @@ final class Controls {
         c.startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
             android.net.Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         return true;
+    }
+
+    /** What the connection can actually do, not just whether a radio is on. */
+    String internet() {
+        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities n = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        if (n == null) return "Not connected";
+        if (n.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) return "Sign-in needed";
+        if (!n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return "No internet";
+        if (n.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "Wi-Fi";
+        if (n.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "Mobile data";
+        return "Connected";
     }
 
     float brightness() {

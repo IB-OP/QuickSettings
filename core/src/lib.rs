@@ -250,8 +250,11 @@ impl Panel {
                 let chip = R { x: r.x + 10.0, y: r.y + (r.h - 42.0) / 2.0, w: 42.0, h: 42.0 };
                 let cr = [21.0 - 8.0 * a; 4];
                 let ic = if !on { fg } else if i == 0 { c.rrect(chip, cr, t.chip); t.chip_fg } else { c.rrect(chip, cr, t.accent); t.on };
+                let offline = i == 0 && (self.text[3] == "No internet" || self.text[3] == "Not connected");
                 c.icon(ICONS[i], chip.x + 10.0, chip.y + 10.0, 22.0, ic, false);
-                let sub = if !on { "Off" } else if i == 0 && !self.text[3].is_empty() { &self.text[3] } else { "On" };
+                if offline { c.icon("M4 4l16 16", chip.x + 10.0, chip.y + 10.0, 22.0, ic, false); }
+                // the Internet tile reports the real connection, even with Wi-Fi switched off
+                let sub = if i == 0 && !self.text[3].is_empty() { &self.text[3] } else if on { "On" } else { "Off" };
                 let tx = r.x + 62.0;
                 c.text(LABELS[i], tx, r.y + r.h / 2.0 - 3.0, 13.0, fg, true, r.x + r.w - tx - 8.0);
                 c.text(sub, tx, r.y + r.h / 2.0 + 14.0, 12.0, fg, false, r.x + r.w - tx - 8.0);

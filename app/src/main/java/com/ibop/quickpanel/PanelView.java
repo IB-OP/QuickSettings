@@ -82,7 +82,7 @@ final class PanelView extends View {
         Native.text(engine, 0, android.text.format.DateFormat.getTimeFormat(getContext()).format(now));
         Native.text(engine, 1, new SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now));
         Native.text(engine, 2, controls.battery());
-        Native.text(engine, 3, "");
+        Native.text(engine, 3, controls.internet());
         Native.text(engine, 4, Controls.meta(m, MediaMetadata.METADATA_KEY_TITLE));
         Native.text(engine, 5, Controls.meta(m, MediaMetadata.METADATA_KEY_ARTIST));
         invalidate();
