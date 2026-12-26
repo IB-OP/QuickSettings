@@ -1,78 +1,344 @@
 package com.ibop.quickpanel;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.graphics.Color;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.OvershootInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.*;
 import rikka.shizuku.Shizuku;
 
-/** Setup screen, plus a preview that works before any permission is given. */
+/** Setup and settings, plus a preview that works before any permission is given. */
 public class MainActivity extends Activity implements PanelView.Host {
-    private LinearLayout setup;
     private boolean previewing;
+    private boolean dark;
+    private int accent, ink, dim, card, back;
+    private float density;
+    private LinearLayout page;
+    private ScrollView scroll;
+    private int shownDone;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        showSetup();
+        if (getActionBar() != null) getActionBar().hide();
+        density = getResources().getDisplayMetrics().density;
+        build(true);
     }
 
-    private void showSetup() {
+    @Override protected void onResume() {
+        super.onResume();
+        // returning from a settings screen: update the ticks
+        if (!previewing) build(false);
+    }
+
+    private int dp(float v) { return Math.round(v * density); }
+    private SharedPreferences prefs() { return getSharedPreferences("panel", MODE_PRIVATE); }
+
+    private void colours() {
+        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        accent = prefs().getInt("accent", 0);
+        if (accent == 0) {
+            accent = Build.VERSION.SDK_INT >= 31
+                ? getColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600)
+                : dark ? 0xffcfbdfe : 0xff5e4b96;
+        }
+        accent |= 0xff000000;
+        ink = dark ? 0xfff3eefa : 0xff1f1a26;
+        dim = dark ? 0xaaf3eefa : 0xaa1f1a26;
+        card = dark ? 0xff221d2b : 0xffffffff;
+        back = dark ? 0xff121016 : 0xfff1eaf5;
+    }
+
+    private int onAccent() {
+        double l = 0.2126 * Math.pow(Color.red(accent) / 255.0, 2.2) + 0.7152 * Math.pow(Color.green(accent) / 255.0, 2.2)
+            + 0.0722 * Math.pow(Color.blue(accent) / 255.0, 2.2);
+        return l > 0.36 ? 0xff1f1a26 : 0xffffffff;
+    }
+
+    private GradientDrawable shape(int colour, float radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(colour);
+        d.setCornerRadius(dp(radius));
+        return d;
+    }
+
+    /** Ripples and sinks slightly while pressed. */
+    private void pressable(View v, GradientDrawable background, Runnable action) {
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), background, null));
+        v.setClickable(true);
+        v.setOnClickListener(x -> action.run());
+        v.setOnTouchListener((x, e) -> {
+            boolean down = e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN;
+            boolean up = e.getActionMasked() == android.view.MotionEvent.ACTION_UP || e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL;
+            if (down || up) x.animate().scaleX(down ? 0.96f : 1).scaleY(down ? 0.96f : 1).setDuration(down ? 90 : 260)
+                .setInterpolator(down ? new android.view.animation.DecelerateInterpolator() : new OvershootInterpolator(3)).start();
+            return false;
+        });
+    }
+
+    private TextView text(String value, float size, int colour, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(colour);
+        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return t;
+    }
+
+    private <V extends View> V add(ViewGroup parent, V child, int width, int height, int top) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width, height);
+        p.topMargin = dp(top);
+        parent.addView(child, p);
+        return child;
+    }
+
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private boolean listed(String setting) {
+        String value = Settings.Secure.getString(getContentResolver(), setting);
+        return value != null && value.contains(getPackageName() + "/");
+    }
+
+    private boolean granted(String permission) { return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED; }
+
+    private void build(boolean animate) {
         previewing = false;
-        setup = new LinearLayout(this);
-        setup.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (20 * getResources().getDisplayMetrics().density);
-        setup.setPadding(pad, pad * 2, pad, pad);
-        TextView help = new TextView(this);
-        help.setText("After step 2, swipe down from the top of the screen to open the panel instead of the system one.\n\nIf the switch in step 2 is greyed out, use step 1 first: tap the three dots, then Allow restricted settings.");
-        help.setTextSize(16);
-        setup.addView(help);
-        button("Preview the panel", () -> { previewing = true; setContentView(new PanelView(this, this)); });
-        button("1. App info (restricted settings)", () -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true));
-        button("2. Turn on the Accessibility service", () -> open(Settings.ACTION_ACCESSIBILITY_SETTINGS, false));
-        button("3. Allow brightness and rotation", () -> open(Settings.ACTION_MANAGE_WRITE_SETTINGS, true));
-        button("4. Allow Do Not Disturb", () -> open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false));
-        button("5. Allow notifications and media", () -> open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false));
-        button("6. Shizuku (optional, not needed)", () -> {
+        colours();
+        int keep = scroll == null ? 0 : scroll.getScrollY();
+        page = column();
+        page.setPadding(dp(18), dp(20), dp(18), dp(32));
+
+        boolean[] done = {
+            listed(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+            Settings.System.canWrite(this),
+            getSystemService(NotificationManager.class).isNotificationPolicyAccessGranted(),
+            listed("enabled_notification_listeners"),
+            granted(Manifest.permission.ACCESS_FINE_LOCATION)
+                && (Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT)),
+        };
+        int count = 0;
+        for (boolean d : done) if (d) count++;
+        hero(count, done.length, animate);
+        shownDone = count;
+
+        section("SET UP");
+        step(1, "Turn on the panel", "Accessibility service: swipe down from the top to open it", done[0],
+            () -> open(Settings.ACTION_ACCESSIBILITY_SETTINGS, false));
+        step(2, "Brightness and rotation", "Allow changing system settings", done[1],
+            () -> open(Settings.ACTION_MANAGE_WRITE_SETTINGS, true));
+        step(3, "Do Not Disturb", "Allow switching it on and off", done[2],
+            () -> open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false));
+        step(4, "Notifications and music", "Show them in the panel and as popups", done[3],
+            () -> open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false));
+        step(5, "Wi-Fi names and Bluetooth", "Android asks for location to show network names", done[4], () -> {
+            java.util.List<String> wanted = new java.util.ArrayList<>();
+            wanted.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            wanted.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            if (Build.VERSION.SDK_INT >= 31) wanted.add(Manifest.permission.BLUETOOTH_CONNECT);
+            requestPermissions(wanted.toArray(new String[0]), 2);
+        });
+
+        section("MAKE IT YOURS");
+        accents();
+        swipeArea();
+        popups();
+
+        section("HELP");
+        step(0, "Switch greyed out?", "Open app info, tap the three dots, then Allow restricted settings", false,
+            () -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true));
+        step(0, "Shizuku", "Optional. Flips more switches without opening system settings", false, () -> {
             if (!Shizuku.pingBinder()) Toast.makeText(this, "Start Shizuku first", Toast.LENGTH_LONG).show();
             else Shizuku.requestPermission(1);
         });
-        button("7. Allow Wi-Fi names and Bluetooth devices", () -> {
-            java.util.List<String> wanted = new java.util.ArrayList<>();
-            wanted.add(android.Manifest.permission.ACCESS_FINE_LOCATION);
-            wanted.add(android.Manifest.permission.ACCESS_COARSE_LOCATION);
-            if (android.os.Build.VERSION.SDK_INT >= 31) wanted.add(android.Manifest.permission.BLUETOOTH_CONNECT);
-            requestPermissions(wanted.toArray(new String[0]), 2);
-        });
-        button("Accent colour", this::pickAccent);
-        button("Swipe area", this::pickArea);
-        ScrollView scroll = new ScrollView(this);
+
+        scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
-        scroll.addView(setup);
+        scroll.setBackgroundColor(back);
+        scroll.addView(page);
         setContentView(scroll);
+        getWindow().setStatusBarColor(back);
+        getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        if (animate) {
+            for (int i = 0; i < page.getChildCount(); i++) {
+                View v = page.getChildAt(i);
+                v.setAlpha(0);
+                v.setTranslationY(dp(36));
+                v.animate().alpha(1).translationY(0).setStartDelay(45L * i).setDuration(460)
+                    .setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f)).start();
+            }
+        } else {
+            scroll.post(() -> scroll.scrollTo(0, keep));
+        }
     }
 
-    private void pickArea() {
-        SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
-        String[] names = {"Whole top edge (replaces system panel)", "Right half only (left opens notifications)"};
-        new AlertDialog.Builder(this).setTitle("Swipe area")
-            .setSingleChoiceItems(names, prefs.getBoolean("right_only", false) ? 1 : 0, (dialog, i) -> {
-                prefs.edit().putBoolean("right_only", i == 1).apply();
-                dialog.dismiss();
-            }).show();
+    private void hero(int count, int of, boolean animate) {
+        LinearLayout hero = column();
+        hero.setPadding(dp(22), dp(24), dp(22), dp(22));
+        int deep = Color.rgb(Color.red(accent) / 3, Color.green(accent) / 3, Color.blue(accent) / 3);
+        int mid = Color.rgb(Color.red(accent) * 2 / 3, Color.green(accent) * 2 / 3, Color.blue(accent) * 2 / 3);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{deep, mid});
+        g.setCornerRadius(dp(30));
+        hero.setBackground(g);
+        add(hero, text("Quick Panel", 30, Color.WHITE, true), -1, -2, 0);
+        add(hero, text(count == of ? "Everything is ready. Swipe down from the top." : count + " of " + of + " steps done", 14, 0xddffffff, false), -1, -2, 2);
+        ProgressBar bar = add(hero, new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal), -1, dp(8), 14);
+        bar.setMax(1000);
+        bar.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x66ffffff));
+        bar.setProgress((animate ? 0 : shownDone) * 1000 / of);
+        android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofInt(bar, "progress", count * 1000 / of);
+        a.setStartDelay(animate ? 250 : 0);
+        a.setDuration(700);
+        a.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
+        a.start();
+        TextView preview = add(hero, text("Preview the panel", 15, 0xff1f1a26, true), -1, dp(50), 18);
+        preview.setGravity(Gravity.CENTER);
+        pressable(preview, shape(Color.WHITE, 25), () -> {
+            previewing = true;
+            PanelView view = new PanelView(this, this);
+            view.setProgress(0);
+            setContentView(view);
+            view.slideTo(1, null);
+        });
+        add(page, hero, -1, -2, 0);
     }
 
-    private void pickAccent() {
-        String[] names = {"Automatic (wallpaper)", "Lilac", "Red", "Blue", "Green", "Orange", "Pink", "Custom hex code"};
-        String[] values = {null, "#5E4B96", "#D60000", "#1565C0", "#2E7D32", "#E65100", "#C2185B"};
-        new AlertDialog.Builder(this).setTitle("Accent colour").setItems(names, (dialog, i) -> {
-            if (i == names.length - 1) typeAccent();
-            else saveAccent(values[i] == null ? 0 : Color.parseColor(values[i]));
-        }).show();
+    private void section(String name) {
+        TextView t = add(page, text(name, 12, accent, true), -1, -2, 24);
+        t.setPadding(dp(8), 0, 0, 0);
+        t.setLetterSpacing(0.1f);
+    }
+
+    private LinearLayout row() {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(16), dp(14), dp(16), dp(14));
+        return r;
+    }
+
+    private LinearLayout words(LinearLayout row, String title, String sub) {
+        LinearLayout words = column();
+        words.addView(text(title, 16, ink, true));
+        words.addView(text(sub, 13, dim, false));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.leftMargin = row.getChildCount() > 0 ? dp(14) : 0;
+        row.addView(words, p);
+        return words;
+    }
+
+    /** number 0 is a help entry rather than a step. */
+    private void step(int number, String title, String sub, boolean done, Runnable action) {
+        LinearLayout row = row();
+        TextView badge = text(done ? "\u2713" : number == 0 ? "?" : String.valueOf(number), 15, done ? onAccent() : ink, true);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(shape(done ? accent : dark ? 0x22ffffff : 0x14000000, 19));
+        row.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        words(row, title, sub);
+        row.addView(text("\u203a", 24, dim, false));
+        pressable(row, shape(card, 22), action);
+        add(page, row, -1, -2, 8);
+    }
+
+    private void accents() {
+        LinearLayout box = column();
+        box.setPadding(dp(16), dp(14), dp(16), dp(16));
+        box.setBackground(shape(card, 22));
+        box.addView(text("Accent colour", 16, ink, true));
+        LinearLayout swatches = add(box, new LinearLayout(this), -1, -2, 12);
+        int saved = prefs().getInt("accent", 0);
+        int[] colours = {0, 0xff5e4b96, 0xffd60000, 0xff1565c0, 0xff2e7d32, 0xffe65100, 0xffc2185b};
+        for (int i = 0; i <= colours.length; i++) {
+            boolean custom = i == colours.length;
+            int colour = custom ? 0 : colours[i];
+            boolean chosen = !custom && colour == saved;
+            if (custom) {
+                chosen = saved != 0;
+                for (int c : colours) chosen &= c != saved;
+            }
+            FrameLayout cell = new FrameLayout(this);
+            TextView dot = text(chosen ? "\u2713" : custom ? "+" : i == 0 ? "A" : "", 14, Color.WHITE, true);
+            dot.setGravity(Gravity.CENTER);
+            GradientDrawable fill = shape(colour != 0 ? colour : 0xff77717f, 17);
+            cell.addView(dot, new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+            pressable(dot, fill, custom ? this::typeAccent : () -> saveAccent(colour));
+            swatches.addView(cell, new LinearLayout.LayoutParams(0, dp(40), 1));
+        }
+        add(box, text("A follows your wallpaper, + takes any hex code", 12, dim, false), -1, -2, 8);
+        add(page, box, -1, -2, 8);
+    }
+
+    private void swipeArea() {
+        LinearLayout box = column();
+        box.setPadding(dp(16), dp(14), dp(16), dp(16));
+        box.setBackground(shape(card, 22));
+        box.addView(text("Swipe down area", 16, ink, true));
+        LinearLayout pills = add(box, new LinearLayout(this), -1, -2, 10);
+        boolean right = prefs().getBoolean("right_only", false);
+        String[] names = {"Whole top edge", "Right half only"};
+        for (int i = 0; i < 2; i++) {
+            boolean on = right == (i == 1);
+            TextView pill = text(names[i], 13, on ? onAccent() : ink, true);
+            pill.setGravity(Gravity.CENTER);
+            boolean value = i == 1;
+            pressable(pill, shape(on ? accent : dark ? 0x22ffffff : 0x14000000, 21), () -> {
+                prefs().edit().putBoolean("right_only", value).apply();
+                build(false);
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
+            p.leftMargin = i == 0 ? 0 : dp(8);
+            pills.addView(pill, p);
+        }
+        add(page, box, -1, -2, 8);
+    }
+
+    private void popups() {
+        LinearLayout row = row();
+        row.setBackground(shape(card, 22));
+        words(row, "Notification popups", "Floating cards for new notifications");
+        Switch toggle = new Switch(this);
+        toggle.setChecked(prefs().getBoolean("popups", true));
+        toggle.setOnCheckedChangeListener((b, on) -> prefs().edit().putBoolean("popups", on).apply());
+        row.addView(toggle);
+        add(page, row, -1, -2, 8);
+        TextView test = add(page, text("Show a test popup", 14, ink, true), -1, dp(48), 8);
+        test.setGravity(Gravity.CENTER);
+        pressable(test, shape(card, 24), () -> {
+            if (!PanelService.on()) {
+                Toast.makeText(this, "Turn on the panel first (step 1)", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Row sample = new Row("test");
+            sample.app = "Quick Panel";
+            sample.time = "now";
+            sample.title = "This is a popup";
+            sample.text = "Pull it down to open it out, swipe it sideways to dismiss it, or flick it up to hide it.";
+            sample.lines = Painter.countLines(sample.text);
+            sample.icon = Images.from(this, getApplicationInfo().loadIcon(getPackageManager()), 72);
+            sample.dismiss = () -> { };
+            sample.tap = () -> false;
+            PanelService.popup(sample);
+        });
     }
 
     private void typeAccent() {
@@ -89,16 +355,8 @@ public class MainActivity extends Activity implements PanelView.Host {
     }
 
     private void saveAccent(int colour) {
-        getSharedPreferences("panel", MODE_PRIVATE).edit().putInt("accent", colour).apply();
-        Toast.makeText(this, "Accent saved. Reopen the panel to see it.", Toast.LENGTH_SHORT).show();
-    }
-
-    private void button(String label, Runnable action) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setOnClickListener(v -> action.run());
-        setup.addView(b);
+        prefs().edit().putInt("accent", colour).apply();
+        build(false);
     }
 
     private void open(String action, boolean forThisApp) {
@@ -107,12 +365,17 @@ public class MainActivity extends Activity implements PanelView.Host {
         try { startActivity(i); } catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
     }
 
-    @Override public void close() { showSetup(); }
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) { build(false); }
+
+    @Override public void close() {
+        // the preview's own slide-out is skipped: the screen behind is this one
+        build(true);
+    }
     @Override public void power() { Toast.makeText(this, "Power menu works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
     @Override public void lock() { Toast.makeText(this, "Lock works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
     @Override public void screenshot() { Toast.makeText(this, "Screenshot works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
 
     @Override public void onBackPressed() {
-        if (previewing) showSetup(); else super.onBackPressed();
+        if (previewing) build(true); else super.onBackPressed();
     }
 }

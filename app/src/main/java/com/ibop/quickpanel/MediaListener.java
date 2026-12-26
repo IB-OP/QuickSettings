@@ -2,25 +2,73 @@ package com.ibop.quickpanel;
 
 import android.app.ActivityOptions;
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import android.graphics.Bitmap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
-/** Notification access: supplies the notification list and lets the panel see media sessions. */
+/** Notification access: supplies the notification cards and popups, and lets the panel see media sessions. */
 public class MediaListener extends NotificationListenerService {
-    private static MediaListener instance;
+    private static volatile MediaListener instance;
+    /** Run on the main thread whenever the notifications change. */
+    static Runnable changed;
 
-    @Override public void onListenerConnected() { instance = this; }
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Set<String> alerted = new HashSet<>();
+    private final Map<String, Bitmap> appIcons = new HashMap<>();
+    private final Map<String, Cached> cache = new HashMap<>();
+
+    private static final class Cached {
+        final long when;
+        final Row row;
+        Cached(long when, Row row) { this.when = when; this.row = row; }
+    }
+
+    @Override public void onListenerConnected() { instance = this; notifyChanged(); }
     @Override public void onListenerDisconnected() { instance = null; }
 
     static boolean connected() { return instance != null; }
 
+    private void notifyChanged() {
+        if (changed != null) main.post(changed);
+    }
+
+    @Override public void onNotificationRemoved(StatusBarNotification n) {
+        alerted.remove(n.getKey());
+        PanelService.popupGone(n.getKey());
+        notifyChanged();
+    }
+
+    @Override public void onNotificationPosted(StatusBarNotification n, RankingMap ranking) {
+        notifyChanged();
+        Notification note = n.getNotification();
+        boolean again = !alerted.add(n.getKey());
+        if (again && (note.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0) return;
+        // pop up only what Android itself would pop up; calls stay with the system
+        if ((note.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_GROUP_SUMMARY)) != 0) return;
+        if (Notification.CATEGORY_CALL.equals(note.category) || getPackageName().equals(n.getPackageName())) return;
+        Ranking rank = new Ranking();
+        if (!ranking.getRanking(n.getKey(), rank)) return;
+        if (rank.getImportance() < NotificationManager.IMPORTANCE_HIGH || !rank.matchesInterruptionFilter()) return;
+        Row row = row(n);
+        if (row != null) PanelService.popup(row);
+    }
+
+    /** Newest first. Safe to call from a background thread. */
     static List<Row> rows() {
         List<Row> out = new ArrayList<>();
         MediaListener self = instance;
@@ -30,27 +78,123 @@ public class MediaListener extends NotificationListenerService {
         if (all == null) return out;
         Arrays.sort(all, Collections.reverseOrder((a, b) -> Long.compare(a.getPostTime(), b.getPostTime())));
         for (StatusBarNotification n : all) {
-            Notification note = n.getNotification();
-            if ((note.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
-            Bundle extras = note.extras;
-            CharSequence title = extras.getCharSequence(Notification.EXTRA_TITLE);
-            CharSequence text = extras.getCharSequence(Notification.EXTRA_TEXT);
-            // the media card already shows players
-            if (title == null || extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) continue;
-            String app = n.getPackageName();
-            try {
-                app = self.getPackageManager().getApplicationLabel(self.getPackageManager().getApplicationInfo(app, 0)).toString();
-            } catch (Exception ignored) { }
-            String key = n.getKey();
-            Runnable dismiss = n.isClearable() ? () -> { if (instance != null) instance.cancelNotification(key); } : null;
-            out.add(new Row(app + " \u00b7 " + title, text == null ? "" : text.toString(), false, () -> self.open(note, dismiss), dismiss));
+            if ((n.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+            Row row = self.row(n);
+            if (row != null) out.add(row);
             if (out.size() == 40) break;
         }
         return out;
     }
 
-    private boolean open(Notification note, Runnable dismiss) {
-        PendingIntent intent = note.contentIntent;
+    private static String string(Bundle extras, String key) {
+        CharSequence s = extras.getCharSequence(key);
+        return s == null ? "" : s.toString();
+    }
+
+    private static String age(long posted) {
+        long minutes = (System.currentTimeMillis() - posted) / 60000;
+        if (minutes < 1) return "now";
+        if (minutes < 60) return minutes + "m";
+        return minutes < 24 * 60 ? minutes / 60 + "h" : minutes / (24 * 60) + "d";
+    }
+
+    /** The full text: long text, inbox lines or chat messages, whichever the app supplied. */
+    private static String body(Bundle extras) {
+        Parcelable[] messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+        if (messages != null && messages.length > 0) {
+            StringBuilder out = new StringBuilder();
+            for (int i = Math.max(0, messages.length - 6); i < messages.length; i++) {
+                if (!(messages[i] instanceof Bundle)) continue;
+                Bundle m = (Bundle) messages[i];
+                CharSequence text = m.getCharSequence("text"), sender = m.getCharSequence("sender");
+                if (text == null) continue;
+                if (out.length() > 0) out.append('\n');
+                if (sender != null && messages.length > 1) out.append(sender).append(": ");
+                out.append(text);
+            }
+            if (out.length() > 0) return out.toString();
+        }
+        CharSequence[] lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (lines != null && lines.length > 0) return android.text.TextUtils.join("\n", lines);
+        String big = string(extras, Notification.EXTRA_BIG_TEXT);
+        return big.isEmpty() ? string(extras, Notification.EXTRA_TEXT) : big;
+    }
+
+    private synchronized Row row(StatusBarNotification n) {
+        Cached old = cache.get(n.getKey());
+        if (old != null && old.when == n.getPostTime()) {
+            old.row.time = age(n.getPostTime());
+            return old.row;
+        }
+        Notification note = n.getNotification();
+        Bundle extras = note.extras;
+        String title = string(extras, Notification.EXTRA_TITLE);
+        // the media card already shows players
+        if (title.isEmpty() || extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return null;
+        String key = n.getKey(), pkg = n.getPackageName();
+        Row row = new Row(key);
+        row.title = title;
+        row.text = body(extras);
+        row.lines = Painter.countLines(row.text);
+        row.time = age(n.getPostTime());
+        row.app = pkg;
+        try {
+            row.app = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)).toString();
+            row.icon = appIcons.get(pkg);
+            if (row.icon == null) {
+                row.icon = Images.from(this, getPackageManager().getApplicationIcon(pkg), 72);
+                appIcons.put(pkg, row.icon);
+            }
+        } catch (Exception ignored) { }
+
+        row.picture = Images.from(this, extras.get(Notification.EXTRA_PICTURE), 720);
+        if (row.picture == null && Build.VERSION.SDK_INT >= 31) {
+            row.picture = Images.from(this, extras.get(Notification.EXTRA_PICTURE_ICON), 720);
+        }
+        // the avatar: a channel or sender picture
+        if (row.picture != null) row.large = Images.from(this, extras.get(Notification.EXTRA_LARGE_ICON_BIG), 128);
+        if (row.large == null) {
+            Bitmap large = Images.from(this, note.getLargeIcon(), 480);
+            // a wide one is a thumbnail, so give it the room of a picture
+            if (large != null && row.picture == null && large.getWidth() > large.getHeight() * 1.3f) row.picture = large;
+            row.large = large;
+        }
+
+        int max = extras.getInt(Notification.EXTRA_PROGRESS_MAX);
+        if (max > 0 && !extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)) {
+            row.progress = extras.getInt(Notification.EXTRA_PROGRESS) * 100 / max;
+        }
+
+        row.dismiss = n.isClearable() ? () -> { if (instance != null) instance.cancelNotification(key); } : null;
+        boolean autoCancel = (note.flags & Notification.FLAG_AUTO_CANCEL) != 0;
+        row.tap = () -> {
+            boolean sent = send(note.contentIntent);
+            if (sent && autoCancel && instance != null) instance.cancelNotification(key);
+            return sent;
+        };
+
+        if (note.actions != null) {
+            List<String> names = new ArrayList<>();
+            List<Row.Tap> taps = new ArrayList<>();
+            for (Notification.Action a : note.actions) {
+                if (a.title == null || names.size() == 3) continue;
+                names.add(a.title.toString());
+                if (a.getRemoteInputs() != null) {
+                    // typing a reply needs the app itself
+                    taps.add(row.tap);
+                } else {
+                    PendingIntent intent = a.actionIntent;
+                    taps.add(() -> send(intent) && Build.VERSION.SDK_INT >= 31 && intent.isActivity());
+                }
+            }
+            row.buttonNames = names.toArray(new String[0]);
+            row.buttons = taps.toArray(new Row.Tap[0]);
+        }
+        cache.put(key, new Cached(n.getPostTime(), row));
+        return row;
+    }
+
+    private boolean send(PendingIntent intent) {
         if (intent == null) return false;
         try {
             if (Build.VERSION.SDK_INT >= 34) {
@@ -60,9 +204,8 @@ public class MediaListener extends NotificationListenerService {
             } else {
                 intent.send();
             }
-            if ((note.flags & Notification.FLAG_AUTO_CANCEL) != 0 && dismiss != null) dismiss.run();
+            return true;
         } catch (PendingIntent.CanceledException e) { return false; }
-        return true;
     }
 
     static void clearAll() {

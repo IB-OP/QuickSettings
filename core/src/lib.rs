@@ -1,7 +1,7 @@
-//! Quick panel: layout, drawing, hit testing, scrolling and animation. Units are dp on a 390-wide sheet.
-//! Text that can be in any language (notifications, device names, song titles) is drawn by Android on top.
-use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
-use tiny_skia::*;
+//! Quick panel engine: layout, gestures and animation physics. Units are dp on a 390-wide sheet.
+//! Every frame is emitted as a short list of drawing commands that Android paints on the GPU,
+//! which also lets it draw text in any language, app icons and pictures.
+use std::collections::HashMap;
 #[cfg(target_os = "android")]
 mod jni_api;
 
@@ -26,20 +26,48 @@ pub const OPEN_BLUETOOTH: i32 = 71;
 pub const DETAIL_TOGGLE: i32 = 72;
 pub const DETAIL_MORE: i32 = 73;
 pub const DETAIL_DONE: i32 = 74;
+/// Handled inside the engine; Android only needs it for a haptic tick.
+pub const EXPANDED: i32 = 80;
 pub const CLOSE: i32 = 99;
 pub const TILE: i32 = 100; // + tile
 pub const TILE_LONG: i32 = 200; // + tile
 pub const ROW: i32 = 1000; // + row
 pub const DISMISS: i32 = 2000; // + row
+pub const ACTION: i32 = 4000; // + row * 4 + button
+
+// drawing commands
+pub const RECT: i32 = 0; // x y w h tl tr br bl colour
+pub const GRADIENT: i32 = 1; // x y w h radius colour colour
+pub const ICON: i32 = 2; // id x y size colour filled
+pub const TEXT: i32 = 3; // source x y size colour bold maxWidth align lines
+pub const IMAGE: i32 = 4; // source x y w h radius alpha
+pub const CLIP: i32 = 5; // x y w h radius
+pub const RESTORE: i32 = 6;
+
+// row flags
+pub const F_HIGHLIGHT: i32 = 1;
+pub const F_DISMISSIBLE: i32 = 2;
+pub const F_SIMPLE: i32 = 4;
+pub const F_PICTURE: i32 = 8;
+pub const F_LARGE_ICON: i32 = 16;
+// bits 5-6: number of buttons, bits 8-12: lines of text, bit 16: has progress, bits 17-23: percent
+pub const F_PROGRESS: i32 = 1 << 16;
+
+// text sources: fixed strings, then the panel's own strings, then row fields
+pub const PANEL_TEXT: i32 = 1000; // time, date, battery, status, wifi name, list title, song, artist, player
+pub const ROW_TEXT: i32 = 2000; // + list * 1000 + row * 16 + field: app, time, title, text, button 1..3
+pub const ROW_IMAGE: i32 = 10; // + row * 4 + (app icon, large icon, picture)
 
 /// Order must match Controls.java. 0..4 are wide, then two pages of eight.
-pub const LABELS: [&str; 20] = [
+pub const STRINGS: [&str; 28] = [
     "Internet", "Bluetooth", "Do Not Disturb", "Quick Share",
     "Torch", "Cast", "Alarm", "Airplane", "Rotate", "Screenshot", "Hotspot", "Location",
     "Data", "Saver", "Dark", "Sound", "NFC", "Camera", "Lock", "Data saver",
+    "On", "Off", "Clear all", "More settings", "Done", "Notifications", "No new notifications", "Now playing",
 ];
 const WIDE: usize = 4;
-const ICONS: [&str; 20] = [
+
+pub const ICONS: [&str; 34] = [
     "M3 9a14 14 0 0 1 18 0M6.5 13a9 9 0 0 1 11 0M10 17a4 4 0 0 1 4 0M12 20h.01",
     "M7 7l10 10-5 4V3l5 4L7 17",
     "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M8 12h8",
@@ -60,194 +88,447 @@ const ICONS: [&str; 20] = [
     "M4 8h4l2-3h4l2 3h4v11H4zM12 10a3 3 0 1 0 0 6a3 3 0 0 0 0-6",
     "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4",
     "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 8v8M8 12h8",
+    "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2", // 20 sun
+    "M4 9v6h4l5 5V4L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11", // 21 speaker
+    "M4 4l16 16", // 22 slash
+    "M9 6l6 6-6 6", // 23 chevron right
+    "M3 17v4h4L18 10l-4-4zM15 5l4 4 2-2-4-4z", // 24 pencil
+    "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", // 25 sliders
+    "M12 3v9M7 6a8 8 0 1 0 10 0", // 26 power
+    "M6 5h2v14H6zM20 5v14L9 12z", // 27 previous
+    "M16 5h2v14h-2zM4 5l11 7-11 7z", // 28 next
+    "M8 5l11 7-11 7z", // 29 play
+    "M7 5h4v14H7zM13 5h4v14h-4z", // 30 pause
+    "M6 9l6 6 6-6", // 31 chevron down
+    "M6 15l6-6 6 6", // 32 chevron up
+    "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4", // 33 bell
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct R { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 impl R {
     fn has(&self, x: f32, y: f32) -> bool { x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h }
+    fn inset(&self, d: f32) -> R { R { x: self.x + d, y: self.y + d * 0.6, w: self.w - 2.0 * d, h: self.h - 1.2 * d } }
 }
+fn r(x: f32, y: f32, w: f32, h: f32) -> R { R { x, y, w, h } }
 
-const BRIGHT: R = R { x: 16.0, y: 58.0, w: 358.0, h: 52.0 };
-const VOL: R = R { x: 16.0, y: 116.0, w: 358.0, h: 40.0 };
-const TILES_Y: f32 = 166.0;
-const BUTTONS_Y: f32 = 450.0;
+const BRIGHT: R = R { x: 16.0, y: 80.0, w: 358.0, h: 48.0 };
+const VOL: R = R { x: 16.0, y: 132.0, w: 358.0, h: 44.0 };
+const TILES_Y: f32 = 184.0;
+const SMALL_Y: f32 = TILES_Y + 132.0;
+const BUTTONS_Y: f32 = 468.0;
 const CLEAR_BTN: R = R { x: 16.0, y: BUTTONS_Y, w: 110.0, h: 42.0 };
 const EDIT_BTN: R = R { x: 228.0, y: BUTTONS_Y, w: 42.0, h: 42.0 };
 const SETTINGS_BTN: R = R { x: 280.0, y: BUTTONS_Y, w: 42.0, h: 42.0 };
 const POWER_BTN: R = R { x: 332.0, y: BUTTONS_Y, w: 42.0, h: 42.0 };
-const MEDIA_Y: f32 = 502.0;
-const TOGGLE: R = R { x: 310.0, y: 58.0, w: 60.0, h: 34.0 };
-const DETAIL_TOP: f32 = 104.0;
-const ROW_H: f32 = 58.0;
-const ROW_STEP: f32 = 64.0;
+const MEDIA_Y: f32 = 522.0;
+const MEDIA_H: f32 = 116.0;
+const TOGGLE: R = R { x: 310.0, y: 82.0, w: 60.0, h: 34.0 };
+const DETAIL_TOP: f32 = 136.0;
+/// Below the clock. In the main view everything from here down scrolls together.
+const HEADER: f32 = 76.0;
+const GAP: f32 = 8.0;
 
 /// Position of a tile when its page is showing.
 pub fn tile_rect(i: usize) -> R {
     let col = (358.0 - 24.0) / 4.0;
     let (c, row, span) = if i < WIDE { ((i % 2) * 2, i / 2, 2) } else { ((i - WIDE) % 4, 2 + ((i - WIDE) % 8) / 4, 1) };
-    R { x: 16.0 + c as f32 * (col + 8.0), y: TILES_Y + row as f32 * 66.0, w: col * span as f32 + 8.0 * (span - 1) as f32, h: 58.0 }
+    r(16.0 + c as f32 * (col + 8.0), TILES_Y + row as f32 * 66.0, col * span as f32 + 8.0 * (span - 1) as f32, 60.0)
 }
-
 fn page_of(i: usize) -> usize { if i < WIDE { 0 } else { (i - WIDE) / 8 } }
 
-struct Theme { scrim: Color, text: Color, off: Color, accent: Color, on: Color, chip: Color, chip_fg: Color, media: [u32; 3], button: Color }
-
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let ch = |s: u32| (((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t).round() as u32;
-    ch(16) << 16 | ch(8) << 8 | ch(0)
+struct Row { id: i32, flags: i32, open: bool, h: f32, appear: f32, x: f32, gone: f32, fling: f32 }
+impl Row {
+    fn simple(&self) -> bool { self.flags & F_SIMPLE != 0 }
+    fn lines(&self) -> f32 { ((self.flags >> 8) & 31) as f32 }
+    fn buttons(&self) -> usize { ((self.flags >> 5) & 3) as usize }
+    fn progress(&self) -> Option<f32> { (self.flags & F_PROGRESS != 0).then(|| ((self.flags >> 17) & 127) as f32 / 100.0) }
+    pub fn expandable(&self) -> bool { !self.simple() && (self.lines() > 1.0 || self.flags & F_PICTURE != 0 || self.buttons() > 0) }
+    fn full_height(&self) -> f32 {
+        if self.simple() { return 60.0; }
+        let bar = if self.progress().is_some() { 14.0 } else { 0.0 };
+        if !self.open { return 82.0 + bar; }
+        let mut h = 58.0 + self.lines() * 18.0 + bar + 10.0;
+        if self.flags & F_PICTURE != 0 { h += 174.0; }
+        if self.buttons() > 0 { h += 42.0; }
+        h.max(82.0)
+    }
 }
 
+/// Collects drawing commands, shifted and faded as a whole.
+struct Out { v: Vec<i32>, dx: f32, dy: f32, alpha: f32 }
+impl Out {
+    fn f(&mut self, x: f32) { self.v.push(x.to_bits() as i32); }
+    fn colour(&self, c: u32) -> i32 {
+        let a = ((c >> 24) as f32 * self.alpha.clamp(0.0, 1.0)).round() as u32;
+        (a << 24 | c & 0x00ff_ffff) as i32
+    }
+    fn xywh(&mut self, q: R) { self.f(q.x + self.dx); self.f(q.y + self.dy); self.f(q.w); self.f(q.h); }
+    fn rect(&mut self, q: R, corners: [f32; 4], c: u32) {
+        if q.w <= 0.0 || q.h <= 0.0 || self.alpha <= 0.004 { return; }
+        self.v.push(RECT);
+        self.xywh(q);
+        for k in corners { self.f(k); }
+        let c = self.colour(c);
+        self.v.push(c);
+    }
+    fn round(&mut self, q: R, radius: f32, c: u32) { self.rect(q, [radius; 4], c) }
+    fn gradient(&mut self, q: R, radius: f32, a: u32, b: u32) {
+        self.v.push(GRADIENT);
+        self.xywh(q);
+        self.f(radius);
+        let (a, b) = (self.colour(a), self.colour(b));
+        self.v.extend([a, b]);
+    }
+    fn icon(&mut self, id: usize, x: f32, y: f32, size: f32, c: u32, filled: bool) {
+        if self.alpha <= 0.004 { return; }
+        self.v.extend([ICON, id as i32]);
+        self.f(x + self.dx); self.f(y + self.dy); self.f(size);
+        let c = self.colour(c);
+        self.v.extend([c, filled as i32]);
+    }
+    /// `y` is the first baseline; align 0 left, 1 centre on x, 2 end at x.
+    fn text(&mut self, source: i32, x: f32, y: f32, size: f32, c: u32, bold: bool, max: f32, align: i32, lines: i32) {
+        if self.alpha <= 0.004 { return; }
+        self.v.extend([TEXT, source]);
+        self.f(x + self.dx); self.f(y + self.dy); self.f(size);
+        let c = self.colour(c);
+        self.v.extend([c, bold as i32]);
+        self.f(max);
+        self.v.extend([align, lines]);
+    }
+    fn image(&mut self, source: i32, q: R, radius: f32, alpha: f32) {
+        if self.alpha <= 0.004 { return; }
+        self.v.extend([IMAGE, source]);
+        self.xywh(q);
+        self.f(radius);
+        self.f(self.alpha.clamp(0.0, 1.0) * alpha);
+    }
+    fn clip(&mut self, q: R, radius: f32) { self.v.push(CLIP); self.xywh(q); self.f(radius); }
+    fn restore(&mut self) { self.v.push(RESTORE); }
+}
+
+fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |s: u32| (((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t).round() as u32;
+    ch(24) << 24 | ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+fn alpha(c: u32, a: f32) -> u32 { mix(c & 0x00ff_ffff, c | 0xff00_0000, a) }
 /// Relative luminance, 0 (black) to 1 (white).
 fn luminance(c: u32) -> f32 {
     let ch = |s: u32| (((c >> s) & 255) as f32 / 255.0).powf(2.2);
     0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
 }
 
-fn rgb(c: u32, a: u8) -> Color { Color::from_rgba8((c >> 16) as u8, (c >> 8) as u8, c as u8, a) }
+struct Theme { back: u32, text: u32, dim: u32, off: u32, card: u32, accent: u32, on: u32, chip: u32, chip_fg: u32 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Drag { Undecided, Brightness, Volume, Scroll, Page, Row(usize), Close }
 
+/// Moves `v` a share of the way to `t`; true while it is still on the way.
+fn ease(v: &mut f32, t: f32, dt: f32, speed: f32, slack: f32) -> bool {
+    let d = t - *v;
+    if d.abs() <= slack { *v = t; return false; }
+    *v += d * (1.0 - (-speed * dt).exp());
+    true
+}
+fn out_cubic(t: f32) -> f32 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) }
+
 pub struct Panel {
-    font: FontVec,
+    /// a single floating notification card instead of the whole panel
+    pub popup: bool,
     pub mask: u32,
     pub brightness: f32,
     pub volume: f32,
+    /// position in the song, 0..1
+    pub progress: f32,
     pub playing: bool,
     pub has_media: bool,
     pub dark: bool,
+    pub no_internet: bool,
+    pub has_ssid: bool,
     pub accent: u32,
-    /// time, date, battery, connection status, wifi name, detail title
-    pub text: [String; 6],
-    /// 0 main view, 1 Wi-Fi list, 2 Bluetooth list
-    detail: i32,
-    pub detail_on: bool,
-    rows: [usize; 2],
-    highlight: u64,
-    scroll: f32,
     pub max_height: f32,
     pub page: usize,
+    pub detail_on: bool,
+    detail: i32,
+    list_kind: i32,
+    rows: [Vec<Row>; 2],
+    loaded: [bool; 2],
+    scroll: f32,
+    /// where the main view was while a list is open
+    saved: f32,
+    /// scroll position being glided to, so that an opened card ends up on screen
+    glide: Option<f32>,
+    velocity: f32,
+    events: Vec<i32>,
+    // animation state
     anim: [f32; 20],
+    press: [f32; 27],
     pressed: Option<i32>,
+    page_pos: f32,
+    detail_t: f32,
+    knob: f32,
+    play_t: f32,
+    media_t: f32,
+    shown: [f32; 2],
+    height: f32,
+    since_open: f32,
+    ripple: Option<(R, f32, f32, f32, f32)>,
+    clearing: f32,
+    // gesture
     drag: Drag,
     start: (f32, f32),
     last: (f32, f32),
-    swipe: f32,
+    last_ms: i64,
+    grab_scroll: f32,
     long_fired: bool,
 }
 
-impl Panel {
-    pub fn new(font: Vec<u8>) -> Option<Panel> {
-        Some(Panel {
-            font: FontVec::try_from_vec(font).ok()?,
-            mask: 0, brightness: 0.5, volume: 0.5, playing: false, has_media: false, dark: false, accent: 0,
-            text: Default::default(), detail: 0, detail_on: false, rows: [0, 0], highlight: 0, scroll: 0.0,
-            max_height: 740.0, page: 0, anim: [0.0; 20], pressed: None, drag: Drag::Undecided,
-            start: (0.0, 0.0), last: (0.0, 0.0), swipe: 0.0, long_fired: false,
-        })
-    }
-
-    pub fn set_mask(&mut self, m: u32, snap: bool) {
-        self.mask = m;
-        if snap {
-            for i in 0..20 { self.anim[i] = ((m >> i) & 1) as f32; }
+impl Default for Panel {
+    fn default() -> Panel {
+        Panel {
+            popup: false, mask: 0, brightness: 0.5, volume: 0.5, progress: 0.0, playing: false, has_media: false, dark: false,
+            no_internet: false, has_ssid: false, accent: 0, max_height: 760.0, page: 0, detail_on: false,
+            detail: 0, list_kind: 1, rows: [Vec::new(), Vec::new()], loaded: [false; 2], scroll: 0.0, saved: 0.0, glide: None, velocity: 0.0,
+            events: Vec::new(), anim: [0.0; 20], press: [0.0; 27], pressed: None, page_pos: 0.0, detail_t: 0.0,
+            knob: 0.0, play_t: 0.0, media_t: 0.0, shown: [0.5, 0.5], height: 0.0, since_open: 10.0, ripple: None,
+            clearing: -1.0, drag: Drag::Undecided, start: (0.0, 0.0), last: (0.0, 0.0), last_ms: 0,
+            grab_scroll: 0.0, long_fired: false,
         }
     }
+}
+
+impl Panel {
+    /// Takes the toggle states; `snap` jumps straight there, used just before the sheet appears.
+    pub fn set_state(&mut self, mask: u32, snap: bool) {
+        self.mask = mask;
+        if snap {
+            for i in 0..20 { self.anim[i] = ((mask >> i) & 1) as f32; }
+            self.shown = [self.brightness, self.volume];
+            self.media_t = self.has_media as i32 as f32;
+            self.play_t = self.playing as i32 as f32;
+            self.height = self.target_height();
+        }
+    }
+
+    /// Starts the entrance animation.
+    pub fn opened(&mut self) { self.since_open = 0.0; }
 
     pub fn detail(&self) -> i32 { self.detail }
 
     pub fn set_detail(&mut self, kind: i32) {
-        if kind != self.detail { self.scroll = 0.0; self.swipe = 0.0; }
+        if kind != self.detail {
+            if self.detail == 0 { self.saved = self.scroll; }
+            self.scroll = if kind == 0 { self.saved } else { 0.0 };
+            self.velocity = 0.0;
+            self.glide = None;
+            if kind != 0 {
+                if kind != self.list_kind { self.rows[1].clear(); self.loaded[1] = false; }
+                self.list_kind = kind;
+                self.knob = self.detail_on as i32 as f32;
+            }
+        }
         self.detail = kind;
     }
 
-    /// `list` 0 is notifications, 1 is the open Wi-Fi or Bluetooth list. Bit n of `highlight` marks row n.
-    pub fn set_rows(&mut self, list: usize, count: usize, highlight: u64) {
-        self.rows[list.min(1)] = count.min(60);
-        if list == 1 { self.highlight = highlight; }
-        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    /// `list` 0 is notifications, 1 the open Wi-Fi or Bluetooth list. Rows keep their state by id.
+    pub fn set_rows(&mut self, list: usize, ids: &[i32], flags: &[i32]) {
+        let list = list.min(1);
+        let first = !self.loaded[list];
+        self.loaded[list] = true;
+        let mut old: HashMap<i32, Row> = self.rows[list].drain(..).map(|w| (w.id, w)).collect();
+        for (i, (&id, &f)) in ids.iter().zip(flags).take(60).enumerate() {
+            let mut row = old.remove(&id).unwrap_or(Row {
+                id, flags: f, open: false, h: 0.0, x: 0.0, gone: 0.0, fling: 0.0,
+                // rows already there when the panel opens cascade in; later arrivals grow in
+                appear: if first { -0.06 * i.min(8) as f32 } else { 0.0 },
+            });
+            row.flags = f;
+            if first || row.h == 0.0 { row.h = if first { row.full_height() } else { 1.0 }; }
+            self.rows[list].push(row);
+        }
     }
 
-    fn count(&self) -> usize { self.rows[(self.detail != 0) as usize] }
+    fn live(&self) -> usize { (self.detail != 0) as usize }
 
     fn list_top(&self) -> f32 {
-        if self.detail != 0 { DETAIL_TOP } else if self.has_media { MEDIA_Y + 94.0 } else { BUTTONS_Y + 52.0 }
+        if self.popup { return 6.0; }
+        if self.detail != 0 { DETAIL_TOP } else { BUTTONS_Y + 56.0 + self.media_t * (MEDIA_H + 10.0) }
     }
+    /// Top edge of the part that scrolls.
+    fn view_top(&self) -> f32 {
+        if self.popup { 0.0 } else if self.detail != 0 { DETAIL_TOP } else { HEADER }
+    }
+    /// How far the main view's controls have moved up.
+    fn lift(&self) -> f32 { if self.detail == 0 { self.scroll } else { self.saved } }
+    fn footer(&self) -> f32 { if self.popup { 4.0 } else if self.detail != 0 { 74.0 } else { 26.0 } }
 
-    fn footer(&self) -> f32 { if self.detail != 0 { 74.0 } else { 20.0 } }
-
-    fn content(&self) -> f32 { self.count() as f32 * ROW_STEP }
-
+    fn content(&self) -> f32 {
+        self.rows[self.live()].iter().map(|w| w.h + GAP).sum()
+    }
+    fn settled_content(&self) -> f32 {
+        let l = self.live();
+        let sum: f32 = self.rows[l].iter().filter(|w| w.gone == 0.0).map(|w| w.full_height() + GAP).sum();
+        // room for the "nothing new" note
+        if self.rows[l].is_empty() { 44.0 } else { sum }
+    }
     /// The sheet never grows past max_height, so part of the screen stays free.
-    pub fn height(&self) -> f32 {
-        (self.list_top() + self.content() + self.footer()).min(self.max_height)
+    fn target_height(&self) -> f32 {
+        (self.list_top() + self.settled_content() + self.footer()).min(self.max_height)
     }
+    pub fn height(&self) -> f32 { if self.height > 0.0 { self.height } else { self.target_height() } }
 
-    fn list_bottom(&self) -> f32 { self.height() - self.footer() }
+    fn list_bottom(&self) -> f32 { (self.height() - self.footer()).max(self.view_top()) }
+    fn max_scroll(&self) -> f32 { (self.list_top() + self.content() - self.list_bottom()).max(0.0) }
 
-    fn max_scroll(&self) -> f32 { (self.content() - (self.list_bottom() - self.list_top())).max(0.0) }
-
-    pub fn list_clip(&self) -> (f32, f32) { (self.list_top(), self.list_bottom().max(self.list_top())) }
-
-    /// Visible rows as (row, rectangle), including the sideways offset of a row being swiped.
+    /// Rows of the list on screen as (index, rectangle).
     pub fn visible_rows(&self) -> Vec<(usize, R)> {
-        let (top, bottom) = self.list_clip();
-        (0..self.count()).filter_map(|i| {
-            let y = top + i as f32 * ROW_STEP - self.scroll;
-            let dx = if self.drag == Drag::Row(i) { self.swipe } else { 0.0 };
-            (y + ROW_H > top && y < bottom).then_some((i, R { x: 16.0 + dx, y, w: 358.0, h: ROW_H }))
-        }).collect()
+        let (top, bottom) = (self.view_top(), self.list_bottom());
+        let mut y = self.list_top() - self.scroll;
+        let mut out = Vec::new();
+        for (i, w) in self.rows[self.live()].iter().enumerate() {
+            if y + w.h > top && y < bottom { out.push((i, r(16.0 + w.x, y, 358.0, w.h))); }
+            y += w.h + GAP;
+        }
+        out
     }
 
-    fn row_at(&self, x: f32, y: f32) -> Option<usize> {
-        let (top, bottom) = self.list_clip();
-        if y < top || y > bottom { return None; }
-        self.visible_rows().into_iter().find(|(_, r)| r.has(x, y)).map(|(i, _)| i)
+    fn row_at(&self, x: f32, y: f32) -> Option<(usize, R)> {
+        if y < self.view_top() || y > self.list_bottom() { return None; }
+        self.visible_rows().into_iter().find(|(_, q)| q.has(x, y))
     }
 
-    fn done_btn(&self) -> R { R { x: 284.0, y: self.height() - 64.0, w: 90.0, h: 42.0 } }
-    fn more_btn(&self) -> R { R { x: 16.0, y: self.height() - 64.0, w: 140.0, h: 42.0 } }
+    fn done_btn(&self) -> R { r(284.0, self.height() - 64.0, 90.0, 42.0) }
+    fn more_btn(&self) -> R { r(16.0, self.height() - 64.0, 140.0, 42.0) }
 
-    /// Advances shape and colour transitions; true while something is still moving.
+    /// The next thing Android has to do now that an animation has finished, or NONE.
+    pub fn next_event(&mut self) -> i32 { if self.events.is_empty() { NONE } else { self.events.remove(0) } }
+
+    /// Advances every animation by `dt` seconds; true while something is still moving.
     pub fn tick(&mut self, dt: f32) -> bool {
         let mut moving = false;
         for i in 0..20 {
             let t = ((self.mask >> i) & 1) as f32;
-            let d = t - self.anim[i];
-            if d.abs() > 0.01 {
-                self.anim[i] += d * (dt * 14.0).min(1.0);
-                moving = true;
-            } else {
-                self.anim[i] = t;
+            moving |= ease(&mut self.anim[i], t, dt, 14.0, 0.005);
+        }
+        for i in 0..self.press.len() {
+            let t = if self.pressed.and_then(press_slot) == Some(i) { 1.0 } else { 0.0 };
+            moving |= ease(&mut self.press[i], t, dt, 22.0, 0.01);
+        }
+        if self.drag != Drag::Page { moving |= ease(&mut self.page_pos, self.page as f32, dt, 13.0, 0.002); }
+        moving |= ease(&mut self.detail_t, (self.detail != 0) as i32 as f32, dt, 13.0, 0.004);
+        moving |= ease(&mut self.knob, self.detail_on as i32 as f32, dt, 18.0, 0.005);
+        moving |= ease(&mut self.play_t, self.playing as i32 as f32, dt, 14.0, 0.005);
+        moving |= ease(&mut self.media_t, self.has_media as i32 as f32, dt, 12.0, 0.004);
+        let want = [self.brightness, self.volume];
+        for k in 0..2 {
+            let dragging = self.drag == if k == 0 { Drag::Brightness } else { Drag::Volume };
+            moving |= ease(&mut self.shown[k], want[k], dt, if dragging { 60.0 } else { 12.0 }, 0.002);
+        }
+        if self.since_open < 1.0 { self.since_open += dt; moving = true; }
+        if let Some(rp) = &mut self.ripple {
+            rp.3 += dt;
+            moving = true;
+            if rp.3 > 0.45 { self.ripple = None; }
+        }
+
+        if self.clearing >= 0.0 {
+            self.clearing += dt;
+            moving = true;
+            let t = self.clearing;
+            for (i, w) in self.rows[0].iter_mut().enumerate() {
+                if w.flags & F_DISMISSIBLE != 0 && w.fling == 0.0 && t > i.min(8) as f32 * 0.05 { w.fling = 1.0; }
+            }
+            if t > 0.75 { self.clearing = -1.0; self.events.push(CLEAR); }
+        }
+
+        for l in 0..2 {
+            for (i, w) in self.rows[l].iter_mut().enumerate() {
+                if w.appear < 1.0 { w.appear = (w.appear + dt * 4.0).min(1.0); moving = true; }
+                if w.fling != 0.0 {
+                    if w.x.abs() < 420.0 {
+                        w.x += w.fling * 2200.0 * dt;
+                        moving = true;
+                    } else if self.clearing < 0.0 && w.gone == 0.0 {
+                        w.gone = 0.001;
+                    }
+                } else if !(self.drag == Drag::Row(i) && l == 0) {
+                    moving |= ease(&mut w.x, 0.0, dt, 16.0, 0.5);
+                }
+                if w.gone > 0.0 && w.gone < 1.0 {
+                    // close the gap, then tell Android to drop the notification
+                    moving = true;
+                    w.gone = (w.gone + dt * 6.0).min(1.0);
+                    if w.gone >= 1.0 { self.events.push(DISMISS + i as i32); }
+                }
+                let full = if w.gone > 0.0 { w.full_height() * (1.0 - out_cubic(w.gone)) - GAP * out_cubic(w.gone) } else { w.full_height() };
+                if w.gone > 0.0 { w.h = full; } else { moving |= ease(&mut w.h, full, dt, 16.0, 0.6); }
             }
         }
+
+        if self.drag != Drag::Scroll {
+            let max = self.max_scroll();
+            if self.velocity.abs() > 8.0 {
+                self.scroll += self.velocity * dt;
+                // much more friction once past either end
+                let friction = if self.scroll < 0.0 || self.scroll > max { 22.0 } else { 3.2 };
+                self.velocity *= (-friction * dt).exp();
+                moving = true;
+            } else {
+                self.velocity = 0.0;
+                if self.glide.map_or(false, |g| (g - self.scroll).abs() < 1.0) { self.glide = None; }
+                let inside = self.glide.unwrap_or(self.scroll).clamp(0.0, max);
+                moving |= ease(&mut self.scroll, inside, dt, 14.0, 0.5);
+            }
+        }
+
+        let target = self.target_height();
+        if self.height <= 0.0 { self.height = target; }
+        moving |= ease(&mut self.height, target, dt, 15.0, 0.6);
         moving
     }
 
     fn hit(&self, x: f32, y: f32) -> i32 {
-        if x < 0.0 || x > 390.0 || y > self.height() { return CLOSE; }
-        if let Some(i) = self.row_at(x, y) { return ROW + i as i32; }
+        if x < 0.0 || x > 390.0 || y > self.height() { return if self.popup { NONE } else { CLOSE }; }
+        if let Some((i, q)) = self.row_at(x, y) {
+            let w = &self.rows[self.live()][i];
+            if self.detail == 0 && !w.simple() {
+                if w.expandable() && x > q.x + q.w - 56.0 && y < q.y + 40.0 { return EXPANDED; }
+                let n = w.buttons();
+                if w.open && n > 0 && y > q.y + q.h - 44.0 {
+                    let k = (((x - q.x) / (q.w / n as f32)) as usize).min(n - 1);
+                    return ACTION + (i * 4 + k) as i32;
+                }
+            }
+            return ROW + i as i32;
+        }
+        if self.popup { return NONE; }
         if self.detail != 0 {
             if TOGGLE.has(x, y) { return DETAIL_TOGGLE; }
             if self.more_btn().has(x, y) { return DETAIL_MORE; }
             if self.done_btn().has(x, y) { return DETAIL_DONE; }
             return NONE;
         }
+        if y < HEADER || y > self.list_bottom() { return NONE; }
+        let y = y + self.scroll;
         for i in 0..20 {
-            let r = tile_rect(i);
-            if (i < WIDE || page_of(i) == self.page) && r.has(x, y) {
+            let q = tile_rect(i);
+            if (i < WIDE || page_of(i) == self.page) && q.has(x, y) {
                 // Wi-Fi and Bluetooth: the icon toggles, the name opens the list
-                if i < 2 && x > r.x + 62.0 { return if i == 0 { OPEN_WIFI } else { OPEN_BLUETOOTH }; }
+                if i < 2 && x > q.x + 62.0 { return if i == 0 { OPEN_WIFI } else { OPEN_BLUETOOTH }; }
                 return TILE + i as i32;
             }
         }
-        if self.has_media && y >= MEDIA_Y && y <= MEDIA_Y + 84.0 {
-            if x >= 306.0 { return PLAY; }
-            if x >= 262.0 { return NEXT; }
-            if x >= 218.0 { return PREV; }
+        if self.has_media && y >= MEDIA_Y && y <= MEDIA_Y + MEDIA_H {
+            if y > MEDIA_Y + 50.0 {
+                if x >= 314.0 { return PLAY; }
+                if x >= 268.0 { return NEXT; }
+                if x >= 222.0 { return PREV; }
+            }
+            return NONE;
         }
-        if CLEAR_BTN.has(x, y) && self.rows[0] > 0 { return CLEAR; }
+        if CLEAR_BTN.has(x, y) && !self.rows[0].is_empty() { return CLEAR; }
         if EDIT_BTN.has(x, y) { return EDIT; }
         if SETTINGS_BTN.has(x, y) { return SETTINGS; }
         if POWER_BTN.has(x, y) { return POWER; }
@@ -259,34 +540,45 @@ impl Panel {
         if self.drag == Drag::Volume { self.volume = v; VOLUME } else { self.brightness = v; BRIGHTNESS }
     }
 
-    pub fn touch(&mut self, kind: i32, x: f32, y: f32) -> i32 {
+    /// `ms` is the time of the event, used to work out how fast a list was flicked.
+    pub fn touch(&mut self, kind: i32, x: f32, y: f32, ms: i64) -> i32 {
         match kind {
             DOWN => {
                 self.start = (x, y);
                 self.last = (x, y);
-                self.swipe = 0.0;
+                self.last_ms = ms;
                 self.long_fired = false;
                 self.pressed = None;
                 self.drag = Drag::Undecided;
-                if self.detail == 0 && BRIGHT.has(x, y) { self.drag = Drag::Brightness; return self.slide(x); }
-                if self.detail == 0 && VOL.has(x, y) { self.drag = Drag::Volume; return self.slide(x); }
+                // a touch stops a moving list instead of opening something
+                let flying = self.velocity.abs() > 60.0;
+                self.velocity = 0.0;
+                self.glide = None;
+                if flying { self.long_fired = true; return NONE; }
+                let controls = !self.popup && self.detail == 0 && y >= HEADER;
+                if controls && BRIGHT.has(x, y + self.scroll) { self.drag = Drag::Brightness; return self.slide(x); }
+                if controls && VOL.has(x, y + self.scroll) { self.drag = Drag::Volume; return self.slide(x); }
                 let h = self.hit(x, y);
                 self.pressed = (h != NONE).then_some(h);
                 NONE
             }
             MOVE => {
                 let (dx, dy) = (x - self.start.0, y - self.start.1);
-                if self.drag == Drag::Undecided && dx.abs().max(dy.abs()) > 10.0 {
+                if self.drag == Drag::Undecided && dx.abs().max(dy.abs()) > 9.0 {
                     self.pressed = None;
-                    let (top, bottom) = self.list_clip();
-                    let in_list = self.count() > 0 && y >= top - 10.0 && self.start.1 >= top && self.start.1 <= bottom;
-                    self.drag = if dx.abs() > dy.abs() {
+                    // swiping up from the handle always closes; elsewhere it scrolls first
+                    let inside = self.start.1 >= self.view_top() && self.start.1 <= self.list_bottom();
+                    let lifted = self.start.1 + self.lift();
+                    self.drag = if self.popup {
+                        if dx.abs() > dy.abs() { Drag::Row(0) } else { Drag::Close }
+                    } else if dx.abs() > dy.abs() {
                         match self.row_at(self.start.0, self.start.1) {
-                            Some(i) if self.detail == 0 => Drag::Row(i),
-                            _ if self.detail == 0 && self.start.1 >= TILES_Y + 132.0 && self.start.1 < BUTTONS_Y => Drag::Page,
+                            Some((i, _)) if self.detail == 0 && self.rows[0][i].flags & F_DISMISSIBLE != 0 => Drag::Row(i),
+                            _ if self.detail == 0 && inside && lifted >= SMALL_Y - 4.0 && lifted < BUTTONS_Y => Drag::Page,
                             _ => Drag::Close,
                         }
-                    } else if in_list && ((dy < 0.0 && self.scroll < self.max_scroll()) || (dy > 0.0 && self.scroll > 0.0)) {
+                    } else if inside && ((dy < 0.0 && self.scroll < self.max_scroll()) || (dy > 0.0 && self.scroll > 0.0)) {
+                        self.grab_scroll = self.scroll;
                         Drag::Scroll
                     } else {
                         Drag::Close
@@ -295,34 +587,97 @@ impl Panel {
                 let out = match self.drag {
                     Drag::Brightness | Drag::Volume => self.slide(x),
                     Drag::Scroll => {
-                        self.scroll = (self.scroll - (y - self.last.1)).clamp(0.0, self.max_scroll());
+                        let step = self.last.1 - y;
+                        let max = self.max_scroll();
+                        let past = self.scroll < 0.0 || self.scroll > max;
+                        self.scroll += step * if past { 0.4 } else { 1.0 };
+                        let dt = (ms - self.last_ms).max(1) as f32 / 1000.0;
+                        self.velocity = self.velocity * 0.35 + (step / dt).clamp(-3500.0, 3500.0) * 0.65;
                         NONE
                     }
-                    Drag::Row(_) => { self.swipe = dx; NONE }
+                    Drag::Row(i) => { if let Some(w) = self.rows[0].get_mut(i) { w.x = dx; } NONE }
+                    Drag::Page => {
+                        let p = self.page as f32 - dx / 374.0;
+                        // resist beyond the first and last page
+                        self.page_pos = if p < 0.0 { p * 0.25 } else if p > 1.0 { 1.0 + (p - 1.0) * 0.25 } else { p };
+                        NONE
+                    }
                     _ => NONE,
                 };
                 self.last = (x, y);
+                self.last_ms = ms;
                 out
             }
             UP => {
                 let drag = std::mem::replace(&mut self.drag, Drag::Undecided);
                 let pressed = self.pressed.take();
-                let swipe = std::mem::take(&mut self.swipe);
                 let (dx, dy) = (x - self.start.0, y - self.start.1);
                 match drag {
-                    Drag::Row(i) if swipe.abs() > 100.0 => DISMISS + i as i32,
+                    Drag::Row(i) => {
+                        if let Some(w) = self.rows[0].get_mut(i) {
+                            if dx.abs() > 100.0 { w.fling = dx.signum(); }
+                        }
+                        NONE
+                    }
                     Drag::Page => {
                         if dx < -40.0 { self.page = 1; }
                         if dx > 40.0 { self.page = 0; }
                         NONE
                     }
-                    Drag::Close if dy < -60.0 && dy.abs() > dx.abs() => CLOSE,
-                    Drag::Undecided if !self.long_fired => pressed.unwrap_or(NONE),
+                    Drag::Scroll => {
+                        if ms - self.last_ms > 100 { self.velocity = 0.0; }
+                        NONE
+                    }
+                    // a popup is flicked up to hide it, pulled down to open it out
+                    Drag::Close if self.popup && dy < -20.0 => CLOSE,
+                    Drag::Close if self.popup && dy > 24.0 => {
+                        match self.rows[0].first_mut() {
+                            Some(w) if w.expandable() && !w.open => { w.open = true; EXPANDED }
+                            _ => NONE,
+                        }
+                    }
+                    Drag::Close if !self.popup && dy < -60.0 && dy.abs() > dx.abs() => CLOSE,
+                    Drag::Undecided if !self.long_fired => pressed.map_or(NONE, |p| self.release(p, x, y)),
                     _ => NONE,
                 }
             }
-            _ => { self.drag = Drag::Undecided; self.pressed = None; self.swipe = 0.0; NONE }
+            _ => { self.drag = Drag::Undecided; self.pressed = None; NONE }
         }
+    }
+
+    /// A completed tap on `hit`.
+    fn release(&mut self, hit: i32, x: f32, y: f32) -> i32 {
+        // ripple on whatever was touched
+        let area = if let Some((_, q)) = self.row_at(x, y) {
+            Some((q, 22.0))
+        } else {
+            (0..20).filter(|&i| i < WIDE || page_of(i) == self.page)
+                .map(|i| { let mut q = tile_rect(i); q.y -= self.scroll; q })
+                .find(|q| q.has(x, y) && y >= HEADER).filter(|_| self.detail == 0).map(|q| (q, 24.0))
+        };
+        if let Some((q, radius)) = area { if hit != EXPANDED { self.ripple = Some((q, x, y, 0.0, radius)); } }
+        if hit == EXPANDED {
+            if let Some((i, _)) = self.row_at(x, y) {
+                let l = self.live();
+                self.rows[l][i].open = !self.rows[l][i].open;
+                if self.rows[l][i].open && !self.popup {
+                    // bring the whole card into view, without pushing its top under the clock
+                    let top = self.list_top() + self.rows[l][..i].iter().map(|w| w.h + GAP).sum::<f32>();
+                    let end = top + self.rows[l][i].full_height() + GAP;
+                    let bottom = self.max_height - self.footer();
+                    let want = (end - bottom).min(top - self.view_top() - 4.0);
+                    if want > self.scroll { self.glide = Some(want); }
+                }
+            }
+            return EXPANDED;
+        }
+        if hit == CLEAR {
+            // the rows leave first; Android is told once they are gone
+            self.clearing = 0.0;
+            self.scroll = 0.0;
+            return NONE;
+        }
+        hit
     }
 
     pub fn long_press(&mut self) -> i32 {
@@ -338,340 +693,320 @@ impl Panel {
     }
 
     fn theme(&self) -> Theme {
-        let a = if self.accent != 0 { self.accent & 0x00ff_ffff } else if self.dark { 0xcfbdfe } else { 0x5e4b96 };
-        let ink = 0x1f1a26;
-        let on = if luminance(a) > 0.36 { ink } else { 0xffffff };
-        let (scrim, text, off) = if self.dark {
-            (rgb(0x16121c, 250), rgb(0xf1ecf7, 255), rgb(0xffffff, 30))
+        let a = 0xff00_0000 | if self.accent != 0 { self.accent & 0x00ff_ffff } else if self.dark { 0xcfbdfe } else { 0x5e4b96 };
+        let ink = 0xff1f_1a26;
+        let on = if luminance(a) > 0.36 { ink } else { 0xffff_ffff };
+        let (back, text, off, card) = if self.dark {
+            (0xfa14_1119, 0xfff3_eefa, 0x1cff_ffff, 0xff25_202e)
         } else {
-            (rgb(0xe4d5e6, 250), rgb(ink, 255), rgb(0xffffff, 170))
+            (0xfaec_e2ee, ink, 0xb4ff_ffff, 0xfffd_f9ff)
         };
-        Theme { scrim, text, off, accent: rgb(a, 255), on: rgb(on, 255), chip: rgb(mix(a, 0xffffff, 0.72), 255), chip_fg: rgb(ink, 255),
-            media: [mix(a, 0, 0.72), mix(a, 0, 0.45), mix(a, 0, 0.15)], button: rgb(mix(a, 0xffffff, 0.65), 255) }
+        Theme { back, text, dim: alpha(text, 0.68), off, card, accent: a, on, chip: mix(a, 0xffff_ffff, 0.72), chip_fg: ink }
     }
 
-    /// `pm` is exactly the sheet: 390 x height() dp at `s` pixels per dp.
-    pub fn draw(&self, pm: &mut Pixmap, s: f32) {
+    /// Fade and rise for the `k`th group of the entrance animation.
+    fn enter(&self, o: &mut Out, k: usize) {
+        let t = out_cubic((self.since_open - k as f32 * 0.035) / 0.32);
+        o.alpha = t;
+        o.dy = (1.0 - t) * 22.0;
+        o.dx = 0.0;
+    }
+
+    /// The drawing commands for the current moment.
+    pub fn frame(&self) -> Vec<i32> {
         let t = self.theme();
-        pm.fill(Color::TRANSPARENT);
-        let (pw, ph) = (pm.width(), pm.height());
-        let mut c = Canvas { pm, s, font: &self.font };
-        c.rrect(R { x: 0.0, y: 0.0, w: 390.0, h: self.height() }, [0.0, 0.0, 30.0, 30.0], t.scrim);
-
-        // list rows, clipped to the list area
-        let (top, bottom) = self.list_clip();
-        if let (Some(mut mask), Some(rect)) = (Mask::new(pw, ph), Rect::from_xywh(0.0, top * s, pw as f32, ((bottom - top) * s).max(1.0))) {
-            mask.fill_path(&PathBuilder::from_rect(rect), FillRule::Winding, false, Transform::identity());
-            for (i, r) in self.visible_rows() {
-                let col = if self.detail != 0 && (self.highlight >> i) & 1 == 1 { t.chip } else { t.off };
-                if let Some(p) = round_path(r, [20.0; 4]) {
-                    c.pm.fill_path(&p, &paint(col), FillRule::Winding, Transform::from_scale(s, s), Some(&mask));
+        let mut o = Out { v: Vec::with_capacity(1200), dx: 0.0, dy: 0.0, alpha: 1.0 };
+        let h = self.height();
+        if self.popup {
+            if let Some(w) = self.rows[0].first() {
+                let q = r(16.0 + w.x, 6.0, 358.0, w.h);
+                o.alpha = 1.0 - (w.x.abs() / 420.0).min(1.0) * 0.7;
+                for k in 1..4 {
+                    let g = k as f32 * 2.0;
+                    o.round(r(q.x - g, q.y - g + 3.0, q.w + 2.0 * g, q.h + 2.0 * g), 22.0 + g, 0x1400_0000);
                 }
+                self.draw_row(&mut o, &t, 0, 0, w, q);
             }
+            return o.v;
         }
+        o.rect(r(0.0, 0.0, 390.0, h), [0.0, 0.0, 32.0, 32.0], t.back);
+        o.clip(r(0.0, 0.0, 390.0, h), 0.0);
 
-        c.text(&self.text[0], 22.0, 44.0, 24.0, t.text, false, 140.0);
-        let tw = c.width(&self.text[0], 24.0);
-        c.text(&self.text[1], 34.0 + tw, 44.0, 13.0, t.text, true, 150.0);
-        let w = c.width(&self.text[2], 13.0);
-        c.text(&self.text[2], 368.0 - w, 44.0, 13.0, t.text, true, 100.0);
+        self.enter(&mut o, 0);
+        o.text(PANEL_TEXT, 22.0, 46.0, 34.0, t.text, false, 180.0, 0, 1);
+        o.text(PANEL_TEXT + 1, 23.0, 67.0, 13.0, t.dim, true, 180.0, 0, 1);
+        o.text(PANEL_TEXT + 2, 368.0, 42.0, 14.0, t.text, true, 100.0, 2, 1);
+        o.text(PANEL_TEXT + 3, 368.0, 67.0, 12.0, t.dim, false, 150.0, 2, 1);
 
-        if self.detail != 0 {
-            c.text(&self.text[5], 22.0, 82.0, 20.0, t.text, true, 260.0);
-            c.rrect(TOGGLE, [17.0; 4], if self.detail_on { t.accent } else { t.off });
-            let knob = R { x: if self.detail_on { TOGGLE.x + 30.0 } else { TOGGLE.x + 4.0 }, y: TOGGLE.y + 4.0, w: 26.0, h: 26.0 };
-            c.rrect(knob, [13.0; 4], if self.detail_on { t.on } else { t.text });
-            let more = self.more_btn();
-            c.rrect(more, [21.0; 4], t.off);
-            c.text("More settings", more.x + 24.0, more.y + 26.0, 13.0, t.text, true, 110.0);
-            let done = self.done_btn();
-            c.rrect(done, [21.0; 4], t.accent);
-            c.text("Done", done.x + 29.0, done.y + 26.0, 13.0, t.on, true, 60.0);
-        } else {
-            self.draw_main(&mut c, &t);
+        let d = self.detail_t;
+        if d < 0.996 { self.draw_main(&mut o, &t, 1.0 - d, -70.0 * d); }
+        if d > 0.004 { self.draw_detail(&mut o, &t, d, 70.0 * (1.0 - d)); }
+
+        o.alpha = 1.0; o.dx = 0.0; o.dy = 0.0;
+        if let Some((q, x, y, age, radius)) = self.ripple {
+            let k = age / 0.45;
+            let size = 20.0 + out_cubic(k) * q.w.max(q.h) * 1.4;
+            o.clip(q, radius);
+            o.round(r(x - size / 2.0, y - size / 2.0, size, size), size / 2.0, alpha(t.text, 0.16 * (1.0 - k)));
+            o.restore();
         }
-        // grab handle
-        c.rrect(R { x: 177.0, y: self.height() - 12.0, w: 36.0, h: 4.0 }, [2.0; 4], t.text);
+        o.round(r(175.0, h - 13.0, 40.0, 5.0), 2.5, alpha(t.text, 0.55));
+        o.restore();
+        o.v
     }
 
-    fn draw_main(&self, c: &mut Canvas, t: &Theme) {
+    fn draw_main(&self, o: &mut Out, t: &Theme, fade: f32, shift: f32) {
+        o.clip(r(0.0, HEADER, 390.0, self.height() - HEADER - 20.0), 0.0);
+        let lift = self.lift();
+        let section = |o: &mut Out, k: usize| { self.enter(o, k); o.alpha *= fade; o.dx += shift; o.dy -= lift; };
+
         // split sliders: brightness and volume
-        for (r, value, icon) in [
-            (BRIGHT, self.brightness, "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"),
-            (VOL, self.volume, "M4 9v6h4l5 5V4L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"),
-        ] {
-            let split = r.x + (r.w * value).clamp(20.0, r.w - 20.0);
-            let (ty, th) = (r.y + 6.0, r.h - 12.0);
-            c.rrect(R { x: r.x, y: ty, w: split - r.x - 6.0, h: th }, [12.0, 4.0, 4.0, 12.0], t.accent);
-            c.rrect(R { x: split + 6.0, y: ty, w: (r.x + r.w - split - 6.0).max(0.0), h: th }, [4.0, 12.0, 12.0, 4.0], t.off);
-            c.rrect(R { x: split - 2.0, y: r.y, w: 4.0, h: r.h }, [2.0; 4], t.accent);
+        section(o, 1);
+        for (q, value, icon) in [(BRIGHT, self.shown[0], 20), (VOL, self.shown[1], 21)] {
+            let split = q.x + (q.w * value).clamp(20.0, q.w - 20.0);
+            let (ty, th) = (q.y + 5.0, q.h - 10.0);
+            o.rect(r(q.x, ty, split - q.x - 6.0, th), [14.0, 4.0, 4.0, 14.0], t.accent);
+            o.rect(r(split + 6.0, ty, q.x + q.w - split - 6.0, th), [4.0, 14.0, 14.0, 4.0], t.off);
+            o.round(r(split - 2.0, q.y, 4.0, q.h), 2.0, t.accent);
             let col = if split > 340.0 { t.on } else { t.text };
-            c.icon(icon, 342.0, r.y + r.h / 2.0 - 10.0, 20.0, col, false);
+            o.icon(icon, 342.0, q.y + q.h / 2.0 - 10.0, 20.0, col, false);
         }
 
-        for i in 0..20 {
-            if i >= WIDE && page_of(i) != self.page { continue; }
-            let mut r = tile_rect(i);
-            if self.pressed == Some(TILE + i as i32) { r = R { x: r.x + 3.0, y: r.y + 2.0, w: r.w - 6.0, h: r.h - 4.0 }; }
-            let a = self.anim[i];
-            let on = (self.mask >> i) & 1 == 1;
-            let wide = i < WIDE;
-            let full = i == 0 || !wide;
-            let radius = [(r.h / 2.0) + (18.0 - r.h / 2.0) * a; 4];
-            c.rrect(r, radius, t.off);
-            if full && a > 0.0 {
-                let mut col = t.accent;
-                col.set_alpha(a.clamp(0.0, 1.0));
-                c.rrect(r, radius, col);
-            }
-            let fg = if full && on { t.on } else { t.text };
-            if wide {
-                let chip = R { x: r.x + 10.0, y: r.y + (r.h - 42.0) / 2.0, w: 42.0, h: 42.0 };
-                let cr = [21.0 - 8.0 * a; 4];
-                let ic = if !on { fg } else if i == 0 { c.rrect(chip, cr, t.chip); t.chip_fg } else { c.rrect(chip, cr, t.accent); t.on };
-                c.icon(ICONS[i], chip.x + 10.0, chip.y + 10.0, 22.0, ic, false);
-                let status = &self.text[3];
-                if i == 0 && (status == "No internet" || status == "Not connected") {
-                    c.icon("M4 4l16 16", chip.x + 10.0, chip.y + 10.0, 22.0, ic, false);
-                }
-                let title = if i == 0 && !self.text[4].is_empty() { &self.text[4] } else { LABELS[i] };
-                let sub = if i == 0 && !status.is_empty() { status.as_str() } else if on { "On" } else { "Off" };
-                let tx = r.x + 62.0;
-                let room = r.x + r.w - tx - if i < 2 { 20.0 } else { 8.0 };
-                c.text(title, tx, r.y + r.h / 2.0 - 3.0, 13.0, fg, true, room);
-                c.text(sub, tx, r.y + r.h / 2.0 + 14.0, 12.0, fg, false, room);
-                if i < 2 { c.icon("M9 6l6 6-6 6", r.x + r.w - 20.0, r.y + r.h / 2.0 - 7.0, 14.0, fg, false); }
-            } else {
-                c.icon(ICONS[i], r.x + r.w / 2.0 - 11.0, r.y + 9.0, 22.0, fg, false);
-                let lw = c.width(LABELS[i], 10.0).min(r.w - 10.0);
-                c.text(LABELS[i], r.x + (r.w - lw) / 2.0, r.y + 47.0, 10.0, fg, false, r.w - 10.0);
-            }
+        for i in 0..WIDE {
+            section(o, 2 + i / 2);
+            self.draw_tile(o, t, i, 0.0);
         }
-        // page dots
-        for p in 0..2 {
-            let w = if p == self.page { 14.0 } else { 7.0 };
-            let x = if p == 0 { 184.0 } else if self.page == 0 { 202.0 } else { 195.0 };
-            c.rrect(R { x, y: BUTTONS_Y - 14.0, w, h: 7.0 }, [3.5; 4], if p == self.page { t.text } else { t.off });
+        // the small tiles slide sideways between the two pages
+        section(o, 4);
+        o.clip(r(0.0, SMALL_Y - 6.0, 390.0, 140.0), 0.0);
+        for i in WIDE..20 {
+            let offset = (page_of(i) as f32 - self.page_pos) * 382.0;
+            if offset.abs() < 382.0 { self.draw_tile(o, t, i, offset); }
+        }
+        o.restore();
+        let p = self.page_pos.clamp(0.0, 1.0);
+        for k in 0..2 {
+            let here = 1.0 - (p - k as f32).abs();
+            let w = 7.0 + 9.0 * here;
+            let x = if k == 0 { 181.0 } else { 181.0 + 7.0 + 9.0 * (1.0 - p) + 6.0 };
+            o.round(r(x, BUTTONS_Y - 12.0, w, 7.0), 3.5, mix(t.off, t.text, here));
         }
 
-        if self.rows[0] > 0 {
-            c.rrect(CLEAR_BTN, [21.0; 4], t.off);
-            c.text("Clear all", 42.0, BUTTONS_Y + 26.0, 13.0, t.text, true, 80.0);
+        section(o, 5);
+        if !self.rows[0].is_empty() {
+            let q = CLEAR_BTN.inset(self.press[20] * 3.0);
+            o.round(q, 21.0, t.off);
+            o.text(22, CLEAR_BTN.x + 55.0, BUTTONS_Y + 26.0, 13.0, t.text, true, 90.0, 1, 1);
         }
-        for (r, d, filled) in [(EDIT_BTN, "M3 17v4h4L18 10l-4-4zM15 5l4 4 2-2-4-4z", true), (SETTINGS_BTN, "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", false)] {
-            c.rrect(r, [21.0; 4], t.off);
-            c.icon(d, r.x + 11.0, r.y + 11.0, 20.0, t.text, filled);
+        for (q, icon, filled, slot) in [(EDIT_BTN, 24, true, 21), (SETTINGS_BTN, 25, false, 22), (POWER_BTN, 26, false, 23)] {
+            let power = icon == 26;
+            o.round(q.inset(self.press[slot] * 3.0), 21.0, if power { t.accent } else { t.off });
+            o.icon(icon, q.x + 11.0, q.y + 11.0, 20.0, if power { t.on } else { t.text }, filled);
         }
-        c.rrect(POWER_BTN, [21.0; 4], t.accent);
-        c.icon("M12 3v9M7 6a8 8 0 1 0 10 0", POWER_BTN.x + 11.0, POWER_BTN.y + 11.0, 20.0, t.on, false);
 
-        if self.has_media {
-            c.gradient(R { x: 16.0, y: MEDIA_Y, w: 358.0, h: 84.0 }, 24.0, &t.media);
-            let white = rgb(0xffffff, 255);
-            c.icon("M6 5h2v14H6zM20 5v14L9 12z", 230.0, MEDIA_Y + 32.0, 20.0, white, true);
-            c.icon("M16 5h2v14h-2zM4 5l11 7-11 7z", 274.0, MEDIA_Y + 32.0, 20.0, white, true);
-            let play = R { x: 310.0, y: MEDIA_Y + 18.0, w: 48.0, h: 48.0 };
-            c.rrect(play, [if self.playing { 15.0 } else { 24.0 }; 4], t.button);
-            let glyph = if self.playing { "M7 5h4v14H7zM13 5h4v14h-4z" } else { "M8 5l11 7-11 7z" };
-            c.icon(glyph, play.x + 13.0, play.y + 13.0, 22.0, t.chip_fg, true);
+        if self.media_t > 0.01 {
+            section(o, 6);
+            o.alpha *= self.media_t;
+            let card = r(16.0, MEDIA_Y, 358.0, MEDIA_H);
+            let (dark, mid) = (mix(t.accent, 0xff00_0000, 0.72), mix(t.accent, 0xff00_0000, 0.35));
+            o.gradient(card, 26.0, dark, mid);
+            // the cover fills the card, darkened so the words stay readable
+            o.image(0, card, 26.0, 1.0);
+            o.round(card, 26.0, 0x8c00_0000);
+            let white = 0xffff_ffff;
+            o.text(PANEL_TEXT + 8, 34.0, MEDIA_Y + 24.0, 11.0, 0xccff_ffff, true, 200.0, 0, 1);
+            o.text(PANEL_TEXT + 6, 34.0, MEDIA_Y + 56.0, 16.0, white, true, 176.0, 0, 1);
+            o.text(PANEL_TEXT + 7, 34.0, MEDIA_Y + 78.0, 12.0, 0xccff_ffff, false, 176.0, 0, 1);
+            let y = MEDIA_Y + 62.0;
+            o.icon(27, 232.0 - self.press[24] * 3.0, y, 20.0, white, true);
+            o.icon(28, 278.0 + self.press[25] * 3.0, y, 20.0, white, true);
+            let play = r(314.0, MEDIA_Y + 48.0, 48.0, 48.0).inset(self.press[26] * 3.0);
+            o.round(play, 24.0 - 9.0 * self.play_t, mix(t.accent, white, 0.65));
+            let icon = if self.play_t > 0.5 { 30 } else { 29 };
+            o.icon(icon, play.x + play.w / 2.0 - 11.0, play.y + play.h / 2.0 - 11.0, 22.0, t.chip_fg, true);
+            o.round(r(34.0, MEDIA_Y + 102.0, 322.0, 3.0), 1.5, 0x55ff_ffff);
+            o.round(r(34.0, MEDIA_Y + 102.0, 322.0 * self.progress.clamp(0.0, 1.0), 3.0), 1.5, white);
         }
+
+        section(o, 7);
+        o.dy += lift;
+        self.draw_rows(o, t, 0);
+        o.restore();
     }
 
-    /// Colour (0xRRGGBB) Android should use for row text.
-    pub fn text_color(&self) -> u32 { if self.dark { 0xf1ecf7 } else { 0x1f1a26 } }
-
-    pub fn row_highlighted(&self, i: usize) -> bool { self.detail != 0 && (self.highlight >> i) & 1 == 1 }
-}
-
-struct Canvas<'a> { pm: &'a mut Pixmap, s: f32, font: &'a FontVec }
-
-fn paint(c: Color) -> Paint<'static> {
-    let mut p = Paint::default();
-    p.set_color(c);
-    p.anti_alias = true;
-    p
-}
-
-fn round_path(r: R, c: [f32; 4]) -> Option<Path> {
-    if r.w <= 0.0 || r.h <= 0.0 { return None; }
-    let m = r.w.min(r.h) / 2.0;
-    let [tl, tr, br, bl] = c.map(|v| v.clamp(0.0, m));
-    let k = 0.4477;
-    let (x, y, x2, y2) = (r.x, r.y, r.x + r.w, r.y + r.h);
-    let mut p = PathBuilder::new();
-    p.move_to(x + tl, y);
-    p.line_to(x2 - tr, y);
-    p.cubic_to(x2 - tr * k, y, x2, y + tr * k, x2, y + tr);
-    p.line_to(x2, y2 - br);
-    p.cubic_to(x2, y2 - br * k, x2 - br * k, y2, x2 - br, y2);
-    p.line_to(x + bl, y2);
-    p.cubic_to(x + bl * k, y2, x, y2 - bl * k, x, y2 - bl);
-    p.line_to(x, y + tl);
-    p.cubic_to(x, y + tl * k, x + tl * k, y, x + tl, y);
-    p.close();
-    p.finish()
-}
-
-fn svg_path(d: &str) -> Option<Path> {
-    use svgtypes::{SimplePathSegment as S, SimplifyingPathParser};
-    let mut p = PathBuilder::new();
-    for seg in SimplifyingPathParser::from(d).flatten() {
-        match seg {
-            S::MoveTo { x, y } => p.move_to(x as f32, y as f32),
-            S::LineTo { x, y } => p.line_to(x as f32, y as f32),
-            S::Quadratic { x1, y1, x, y } => p.quad_to(x1 as f32, y1 as f32, x as f32, y as f32),
-            S::CurveTo { x1, y1, x2, y2, x, y } => p.cubic_to(x1 as f32, y1 as f32, x2 as f32, y2 as f32, x as f32, y as f32),
-            S::ClosePath => p.close(),
-        }
-    }
-    p.finish()
-}
-
-impl Canvas<'_> {
-    fn rrect(&mut self, r: R, corners: [f32; 4], color: Color) {
-        if let Some(p) = round_path(r, corners) {
-            self.pm.fill_path(&p, &paint(color), FillRule::Winding, Transform::from_scale(self.s, self.s), None);
-        }
-    }
-
-    fn gradient(&mut self, r: R, radius: f32, colors: &[u32; 3]) {
-        let Some(p) = round_path(r, [radius; 4]) else { return };
-        let stops = vec![GradientStop::new(0.0, rgb(colors[0], 255)), GradientStop::new(0.55, rgb(colors[1], 255)), GradientStop::new(1.0, rgb(colors[2], 255))];
-        let mut pt = paint(Color::BLACK);
-        if let Some(g) = LinearGradient::new(Point::from_xy(r.x, r.y), Point::from_xy(r.x + r.w, r.y + r.h), stops, SpreadMode::Pad, Transform::identity()) {
-            pt.shader = g;
-        }
-        self.pm.fill_path(&p, &pt, FillRule::Winding, Transform::from_scale(self.s, self.s), None);
-    }
-
-    fn icon(&mut self, d: &str, x: f32, y: f32, size: f32, color: Color, filled: bool) {
-        let Some(p) = svg_path(d) else { return };
-        let k = size / 24.0;
-        let tf = Transform::from_row(k * self.s, 0.0, 0.0, k * self.s, x * self.s, y * self.s);
-        if filled {
-            self.pm.fill_path(&p, &paint(color), FillRule::Winding, tf, None);
+    fn draw_tile(&self, o: &mut Out, t: &Theme, i: usize, offset: f32) {
+        let mut base = tile_rect(i);
+        base.x += offset;
+        let q = base.inset(self.press[i] * 4.0);
+        let a = self.anim[i].clamp(0.0, 1.0);
+        let wide = i < WIDE;
+        let full = i == 0 || !wide;
+        let radius = q.h / 2.0 + (18.0 - q.h / 2.0) * a;
+        o.round(q, radius, if full { mix(t.off, t.accent, a) } else { t.off });
+        let fg = if full { mix(t.text, t.on, a) } else { t.text };
+        if wide {
+            let chip = r(q.x + 10.0, q.y + (q.h - 42.0) / 2.0, 42.0, 42.0);
+            let chip_on = if i == 0 { t.chip } else { t.accent };
+            let icon_on = if i == 0 { t.chip_fg } else { t.on };
+            if a > 0.01 { o.round(chip, 21.0 - 8.0 * a, alpha(chip_on, a)); }
+            let ic = mix(fg, icon_on, a);
+            o.icon(i, chip.x + 10.0, chip.y + 10.0, 22.0, ic, false);
+            if i == 0 && self.no_internet { o.icon(22, chip.x + 10.0, chip.y + 10.0, 22.0, ic, false); }
+            let title = if i == 0 && self.has_ssid { PANEL_TEXT + 4 } else { i as i32 };
+            let sub = if i == 0 { PANEL_TEXT + 3 } else if (self.mask >> i) & 1 == 1 { 20 } else { 21 };
+            let tx = q.x + 62.0;
+            let room = q.x + q.w - tx - if i < 2 { 20.0 } else { 8.0 };
+            o.text(title, tx, q.y + q.h / 2.0 - 3.0, 13.0, fg, true, room, 0, 1);
+            o.text(sub, tx, q.y + q.h / 2.0 + 14.0, 12.0, alpha(fg, 0.8), false, room, 0, 1);
+            if i < 2 { o.icon(23, q.x + q.w - 20.0, q.y + q.h / 2.0 - 7.0, 14.0, fg, false); }
         } else {
-            let st = Stroke { width: 2.0, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
-            self.pm.stroke_path(&p, &paint(color), &st, tf, None);
+            o.icon(i, q.x + q.w / 2.0 - 11.0, q.y + 10.0, 22.0, fg, false);
+            o.text(i as i32, q.x + q.w / 2.0, q.y + q.h - 11.0, 10.0, fg, false, q.w - 8.0, 1, 1);
         }
     }
 
-    fn scale(&self, size: f32) -> PxScale {
-        // size is the em size, as in CSS
-        let em = self.font.units_per_em().unwrap_or(1000.0);
-        PxScale::from(size * self.s * self.font.height_unscaled() / em)
+    fn draw_detail(&self, o: &mut Out, t: &Theme, fade: f32, shift: f32) {
+        o.alpha = fade; o.dx = shift; o.dy = 0.0;
+        o.text(PANEL_TEXT + 5, 22.0, 106.0, 22.0, t.text, true, 260.0, 0, 1);
+        let k = self.knob;
+        o.round(TOGGLE, 17.0, mix(t.off, t.accent, k));
+        o.round(r(TOGGLE.x + 4.0 + 26.0 * k, TOGGLE.y + 4.0, 26.0, 26.0), 13.0, mix(t.text, t.on, k));
+        self.draw_rows(o, t, 1);
+        let more = self.more_btn();
+        o.round(more.inset(self.press[20] * 3.0), 21.0, t.off);
+        o.text(23, more.x + more.w / 2.0, more.y + 26.0, 13.0, t.text, true, 120.0, 1, 1);
+        let done = self.done_btn();
+        o.round(done.inset(self.press[21] * 3.0), 21.0, t.accent);
+        o.text(24, done.x + done.w / 2.0, done.y + 26.0, 13.0, t.on, true, 70.0, 1, 1);
     }
 
-    fn width(&self, t: &str, size: f32) -> f32 {
-        let f = self.font.as_scaled(self.scale(size));
-        t.chars().map(|c| f.h_advance(f.glyph_id(c))).sum::<f32>() / self.s
-    }
-
-    /// `y` is the baseline. Text longer than `max` is cut with an ellipsis.
-    fn text(&mut self, t: &str, x: f32, y: f32, size: f32, color: Color, bold: bool, max: f32) {
-        let mut t = t.to_string();
-        if self.width(&t, size) > max {
-            while !t.is_empty() && self.width(&t, size) + self.width("…", size) > max { t.pop(); }
-            t.push('…');
+    fn draw_rows(&self, o: &mut Out, t: &Theme, list: usize) {
+        let (ax, ay, aa) = (o.dx, o.dy, o.alpha);
+        let live = list == self.live();
+        let first = if list == 1 { DETAIL_TOP } else { BUTTONS_Y + 56.0 + self.media_t * (MEDIA_H + 10.0) };
+        let top = if list == 1 { DETAIL_TOP } else { HEADER };
+        let footer = if list == 1 { 74.0 } else { 26.0 };
+        let bottom = (self.height() - footer).max(top);
+        let scrolled = if list == 0 { self.lift() } else if live { self.scroll } else { 0.0 };
+        o.clip(r(0.0, top, 390.0, bottom - top), 0.0);
+        if self.rows[list].is_empty() && list == 0 {
+            o.text(26, 195.0, first - scrolled + 26.0, 13.0, t.dim, false, 260.0, 1, 1);
         }
-        let scale = self.scale(size);
-        let font = self.font;
-        let f = font.as_scaled(scale);
-        let c = color.to_color_u8();
-        let (w, h) = (self.pm.width() as i32, self.pm.height() as i32);
-        let offsets: &[f32] = if bold { &[0.0, 0.3] } else { &[0.0] };
-        for off in offsets {
-            let mut pen = (x + off) * self.s;
-            for ch in t.chars() {
-                let id = f.glyph_id(ch);
-                let g = id.with_scale_and_position(scale, ab_glyph::point(pen, y * self.s));
-                pen += f.h_advance(id);
-                let Some(o) = font.outline_glyph(g) else { continue };
-                let b = o.px_bounds();
-                let data = self.pm.data_mut();
-                o.draw(|gx, gy, cov| {
-                    let (px, py) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
-                    if px < 0 || py < 0 || px >= w || py >= h { return; }
-                    let a = cov.clamp(0.0, 1.0) * c.alpha() as f32 / 255.0;
-                    let i = ((py * w + px) * 4) as usize;
-                    for (k, src) in [c.red(), c.green(), c.blue(), 255].into_iter().enumerate() {
-                        data[i + k] = (src as f32 * a + data[i + k] as f32 * (1.0 - a)).round() as u8;
-                    }
-                });
+        let mut y = first - scrolled;
+        for (i, w) in self.rows[list].iter().enumerate() {
+            let next = y + w.h + GAP;
+            if next > top && y < bottom && w.h > 4.0 {
+                let shown = out_cubic(w.appear);
+                o.alpha = aa * shown * (1.0 - (w.x.abs() / 420.0).min(1.0) * 0.7);
+                o.dx = ax + w.x;
+                o.dy = ay + (1.0 - shown) * 26.0;
+                self.draw_row(o, t, list, i, w, r(16.0, y, 358.0, w.h));
             }
+            y = next;
         }
+        o.restore();
+        o.dx = ax; o.dy = ay; o.alpha = aa;
     }
+
+    fn draw_row(&self, o: &mut Out, t: &Theme, list: usize, i: usize, w: &Row, q: R) {
+        let lit = list == 1 && w.flags & F_HIGHLIGHT != 0;
+        let press = if list == self.live() && self.pressed == Some(ROW + i as i32) { 2.0 } else { 0.0 };
+        let q = q.inset(press);
+        let bg = if lit { t.chip } else { t.card };
+        let ink = if lit { t.chip_fg } else { t.text };
+        let dim = alpha(ink, 0.68);
+        let field = |f: i32| ROW_TEXT + (list as i32) * 1000 + (i as i32) * 16 + f;
+        let image = |k: i32| ROW_IMAGE + (i as i32) * 4 + k;
+        o.round(q, 22.0, bg);
+        o.clip(q, 22.0);
+        if w.simple() {
+            o.text(field(2), q.x + 18.0, q.y + 26.0, 14.0, ink, true, 322.0, 0, 1);
+            o.text(field(3), q.x + 18.0, q.y + 46.0, 12.0, dim, false, 322.0, 0, 1);
+            o.restore();
+            return;
+        }
+        o.image(image(0), r(q.x + 16.0, q.y + 12.0, 18.0, 18.0), 5.0, 1.0);
+        o.text(field(0), q.x + 42.0, q.y + 25.0, 11.0, dim, true, 180.0, 0, 1);
+        let right = if w.expandable() { q.x + q.w - 46.0 } else { q.x + q.w - 16.0 };
+        o.text(field(1), right, q.y + 25.0, 11.0, dim, false, 70.0, 2, 1);
+        if w.expandable() {
+            let c = r(q.x + q.w - 38.0, q.y + 10.0, 26.0, 22.0);
+            o.round(c, 11.0, alpha(ink, 0.10));
+            o.icon(if w.open { 32 } else { 31 }, c.x + 5.0, c.y + 3.0, 16.0, ink, false);
+        }
+        let side = w.flags & F_LARGE_ICON != 0;
+        let room = if side { 270.0 } else { 326.0 };
+        if side { o.image(image(1), r(q.x + q.w - 56.0, q.y + 38.0, 40.0, 40.0), 20.0, 1.0); }
+        o.text(field(2), q.x + 16.0, q.y + 48.0, 14.0, ink, true, room, 0, 1);
+        let lines = if w.open { w.lines().max(1.0) as i32 } else { 1 };
+        o.text(field(3), q.x + 16.0, q.y + 68.0, 13.0, dim, false, room, 0, lines);
+        let mut below = q.y + 56.0 + if w.open { w.lines() * 18.0 } else { 18.0 };
+        if let Some(p) = w.progress() {
+            o.round(r(q.x + 16.0, below + 6.0, 326.0, 5.0), 2.5, alpha(ink, 0.15));
+            o.round(r(q.x + 16.0, below + 6.0, 326.0 * p.min(1.0), 5.0), 2.5, t.accent);
+            below += 14.0;
+        }
+        // the extras are revealed as the card grows
+        let reveal = if w.open { ((w.h - 82.0) / (w.full_height() - 82.0).max(1.0)).clamp(0.0, 1.0) } else { 0.0 };
+        if reveal > 0.0 {
+            let keep = o.alpha;
+            o.alpha *= reveal;
+            if w.flags & F_PICTURE != 0 {
+                o.image(image(2), r(q.x + 12.0, below + 10.0, 334.0, 164.0), 16.0, 1.0);
+            }
+            let n = w.buttons();
+            for k in 0..n {
+                let bw = (q.w - 24.0) / n as f32;
+                let b = r(q.x + 12.0 + k as f32 * bw + 3.0, q.y + q.h - 42.0, bw - 6.0, 32.0);
+                o.round(b, 16.0, alpha(t.accent, 0.20));
+                o.text(field(4 + k as i32), b.x + b.w / 2.0, b.y + 21.0, 12.0, ink, true, b.w - 12.0, 1, 1);
+            }
+            o.alpha = keep;
+        }
+        o.restore();
+    }
+}
+
+fn press_slot(hit: i32) -> Option<usize> {
+    Some(match hit {
+        h if (TILE..TILE + 20).contains(&h) => (h - TILE) as usize,
+        OPEN_WIFI => 0,
+        OPEN_BLUETOOTH => 1,
+        CLEAR | DETAIL_MORE => 20,
+        EDIT | DETAIL_DONE => 21,
+        SETTINGS => 22,
+        POWER => 23,
+        PREV => 24,
+        NEXT => 25,
+        PLAY => 26,
+        _ => return None,
+    })
+}
+
+/// Every icon as path commands, so Android can build each one once:
+/// count, then for each icon its length followed by verb + coordinates
+/// (0 move, 1 line, 2 quad, 3 cubic, 4 close).
+pub fn icon_data() -> Vec<i32> {
+    use svgtypes::{SimplePathSegment as S, SimplifyingPathParser};
+    let mut out = vec![ICONS.len() as i32];
+    for d in ICONS {
+        let mut one = Vec::new();
+        for seg in SimplifyingPathParser::from(d).flatten() {
+            let (verb, points): (i32, Vec<f64>) = match seg {
+                S::MoveTo { x, y } => (0, vec![x, y]),
+                S::LineTo { x, y } => (1, vec![x, y]),
+                S::Quadratic { x1, y1, x, y } => (2, vec![x1, y1, x, y]),
+                S::CurveTo { x1, y1, x2, y2, x, y } => (3, vec![x1, y1, x2, y2, x, y]),
+                S::ClosePath => (4, vec![]),
+            };
+            one.push(verb);
+            one.extend(points.iter().map(|&v| (v as f32).to_bits() as i32));
+        }
+        out.push(one.len() as i32);
+        out.extend(one);
+    }
+    out
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn panel() -> Panel {
-        Panel::new(std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").unwrap()).unwrap()
-    }
-    fn tap(p: &mut Panel, x: f32, y: f32) -> i32 {
-        p.touch(DOWN, x, y);
-        p.touch(UP, x, y)
-    }
-    fn drag(p: &mut Panel, from: (f32, f32), to: (f32, f32)) -> i32 {
-        p.touch(DOWN, from.0, from.1);
-        p.touch(MOVE, (from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
-        p.touch(MOVE, to.0, to.1);
-        p.touch(UP, to.0, to.1)
-    }
-    #[test]
-    fn icon_toggles_and_name_opens_the_list() {
-        let mut p = panel();
-        let (w, b) = (tile_rect(0), tile_rect(1));
-        assert_eq!(tap(&mut p, w.x + 20.0, w.y + 20.0), TILE);
-        assert_eq!(tap(&mut p, w.x + 100.0, w.y + 20.0), OPEN_WIFI);
-        assert_eq!(tap(&mut p, b.x + 20.0, b.y + 20.0), TILE + 1);
-        assert_eq!(tap(&mut p, b.x + 100.0, b.y + 20.0), OPEN_BLUETOOTH);
-        p.touch(DOWN, w.x + 100.0, w.y + 20.0);
-        assert_eq!(p.long_press(), TILE_LONG);
-        assert_eq!(p.touch(UP, w.x + 100.0, w.y + 20.0), NONE);
-    }
-    #[test]
-    fn second_page_of_tiles() {
-        let mut p = panel();
-        let r = tile_rect(4);
-        assert_eq!(tap(&mut p, r.x + 5.0, r.y + 5.0), TILE + 4);
-        assert_eq!(drag(&mut p, (300.0, 320.0), (100.0, 322.0)), NONE);
-        assert_eq!(p.page, 1);
-        assert_eq!(tap(&mut p, r.x + 5.0, r.y + 5.0), TILE + 12);
-    }
-    #[test]
-    fn sliders() {
-        let mut p = panel();
-        assert_eq!(p.touch(DOWN, 374.0, 80.0), BRIGHTNESS);
-        assert_eq!(p.brightness, 1.0);
-        p.touch(UP, 374.0, 80.0);
-        assert_eq!(p.touch(DOWN, 16.0, 135.0), VOLUME);
-        assert_eq!(p.volume, 0.0);
-    }
-    #[test]
-    fn notifications_scroll_dismiss_and_never_fill_the_screen() {
-        let mut p = panel();
-        p.set_rows(0, 20, 0);
-        assert_eq!(p.height(), p.max_height);
-        let y = p.list_clip().0 + 20.0;
-        assert_eq!(tap(&mut p, 100.0, y), ROW);
-        assert_eq!(drag(&mut p, (100.0, y), (300.0, y)), DISMISS);
-        assert_eq!(drag(&mut p, (100.0, y + 130.0), (100.0, y - 30.0)), NONE);
-        assert!(p.visible_rows()[0].0 > 0, "list did not scroll");
-        assert_eq!(drag(&mut p, (200.0, 300.0), (200.0, 150.0)), CLOSE);
-        let below = p.max_height + 40.0;
-        assert_eq!(tap(&mut p, 200.0, below), CLOSE);
-    }
-    #[test]
-    fn detail_view_buttons() {
-        let mut p = panel();
-        p.set_detail(1);
-        p.set_rows(1, 3, 1);
-        assert_eq!(tap(&mut p, 340.0, 75.0), DETAIL_TOGGLE);
-        let h = p.height();
-        assert_eq!(tap(&mut p, 60.0, h - 40.0), DETAIL_MORE);
-        assert_eq!(tap(&mut p, 340.0, h - 40.0), DETAIL_DONE);
-        assert_eq!(tap(&mut p, 100.0, 120.0), ROW);
-    }
-}
+mod tests;

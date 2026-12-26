@@ -201,10 +201,10 @@ final class Controls {
     }
 
     private Row setup(String title, String sub) {
-        return new Row(title, sub, false, () -> {
+        return Row.simple(title, sub, false, () -> {
             c.startActivity(new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return true;
-        }, null);
+        });
     }
 
     @SuppressWarnings("deprecation")
@@ -231,11 +231,11 @@ final class Controls {
             boolean secured = r.capabilities.contains("PSK") || wpa3 || r.capabilities.contains("EAP") || r.capabilities.contains("WEP");
             String type = !secured ? "open" : wpa3 ? "wpa3" : r.capabilities.contains("PSK") ? "wpa2" : "";
             String strength = r.level > -55 ? "Strong" : r.level > -70 ? "Good" : "Weak";
-            Row row = new Row(name, (connected ? "Connected" : secured ? "Secured" : "Open") + " \u00b7 " + strength, connected,
-                () -> join(name, type, connected), null);
+            Row row = Row.simple(name, (connected ? "Connected" : secured ? "Secured" : "Open") + " \u00b7 " + strength, connected,
+                () -> join(name, type, connected));
             out.add(connected ? 0 : out.size(), row);
         }
-        if (out.isEmpty()) out.add(new Row("No networks found yet", "Check that location is switched on", false, () -> false, null));
+        if (out.isEmpty()) out.add(Row.simple("No networks found yet", "Check that location is switched on", false, () -> false));
         return out;
     }
 
@@ -303,11 +303,11 @@ final class Controls {
                 int level = (Integer) BluetoothDevice.class.getMethod("getBatteryLevel").invoke(d);
                 if (connected && level >= 0) battery = " \u00b7 " + level + "% battery";
             } catch (Exception ignored) { }
-            Row row = new Row(d.getName() == null ? d.getAddress() : d.getName(),
-                (connected ? "Connected" : "Paired") + battery, connected, () -> open(Settings.ACTION_BLUETOOTH_SETTINGS), null);
+            Row row = Row.simple(d.getName() == null ? d.getAddress() : d.getName(),
+                (connected ? "Connected" : "Paired") + battery, connected, () -> open(Settings.ACTION_BLUETOOTH_SETTINGS));
             out.add(connected ? 0 : out.size(), row);
         }
-        if (out.isEmpty()) out.add(new Row("No paired devices", "Tap to pair one", false, () -> open(Settings.ACTION_BLUETOOTH_SETTINGS), null));
+        if (out.isEmpty()) out.add(Row.simple("No paired devices", "Tap to pair one", false, () -> open(Settings.ACTION_BLUETOOTH_SETTINGS)));
         return out;
     }
 

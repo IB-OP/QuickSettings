@@ -1,180 +1,255 @@
 package com.ibop.quickpanel;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.*;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
+import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.SystemClock;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
+import android.view.animation.PathInterpolator;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/** Shows what Rust draws and passes touches to it. */
-final class PanelView extends View {
+/** Paints what the engine lays out and passes touches to it. */
+final class PanelView extends View implements Painter.Source {
     interface Host { void close(); void power(); void screenshot(); void lock(); }
+
+    /** Everything read from Android in one go, off the main thread. */
+    private static final class Snapshot {
+        int mask, kind;
+        float brightness, volume, progress;
+        boolean dark, playing, media, detailOn;
+        int accent;
+        final String[] text = new String[9];
+        Bitmap art;
+        List<Row> notes, found;
+    }
 
     private final Host host;
     private final Controls controls;
+    private final Painter painter = new Painter();
+    private final String[] fixed = Native.strings();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private Snapshot now = new Snapshot();
+    private List<Row> notes = new ArrayList<>();
+    private List<Row> found = new ArrayList<>();
+    /** Swiped away, but Android has not caught up yet. */
+    private final Map<String, Long> hidden = new HashMap<>();
     /** 0 is hidden above the screen, 1 is fully down. */
     private float progress = 1;
-    private android.animation.ValueAnimator animator;
+    private ValueAnimator animator;
     private long engine;
-    private Bitmap bitmap;
-    private ByteBuffer buffer;
     private long lastFrame;
-    private boolean dragging;
-    private java.util.List<Row> notes = new java.util.ArrayList<>();
-    private java.util.List<Row> found = new java.util.ArrayList<>();
-    private String mediaTitle = "", mediaArtist = "";
-    private final android.text.TextPaint paint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private boolean dragging, loading, again, started;
     private int ticks;
 
     private final Runnable longPress = () -> {
         if (engine == 0) return;
         int a = Native.longPress(engine);
         if (a >= 200 && a < 220) {
-            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             if (PanelView.this.controls.longPress(a - 200)) closeSoon();
         }
     };
     private final Runnable poll = new Runnable() {
-        @Override public void run() { // ask for a fresh Wi-Fi scan now and then while the list is open
-            if (engine != 0 && (int) Native.get(engine, 3) == 1 && ++ticks % 15 == 0) controls.scanWifi();
-            refresh(false); postDelayed(this, 1000); }
+        @Override public void run() {
+            // ask for a fresh Wi-Fi scan now and then while the list is open
+            if (engine != 0 && kind() == 1 && ++ticks % 15 == 0) controls.scanWifi();
+            refresh();
+            postDelayed(this, 1000);
+        }
     };
 
     PanelView(Context context, Host host) {
         super(context);
         this.host = host;
         controls = new Controls(context);
-        byte[] font = readFont();
-        engine = font == null ? 0 : Native.create(font);
+        engine = Native.create();
         setContentDescription("Quick panel");
     }
 
-    private static byte[] readFont() {
-        for (String path : new String[]{"/system/fonts/Roboto-Regular.ttf", "/system/fonts/RobotoStatic-Regular.ttf", "/system/fonts/DroidSans.ttf"}) {
-            File f = new File(path);
-            if (!f.canRead()) continue;
-            try (InputStream in = new FileInputStream(f)) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] chunk = new byte[65536];
-                for (int n; (n = in.read(chunk)) > 0; ) out.write(chunk, 0, n);
-                return out.toByteArray();
-            } catch (Exception ignored) { }
+    private int kind() { return engine == 0 ? 0 : (int) Native.get(engine, 3); }
+
+    private Snapshot read(int kind) {
+        Context c = getContext();
+        Snapshot s = new Snapshot();
+        s.kind = kind;
+        s.dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        // 0 means no choice: follow the wallpaper (Android 12+) or the built-in lilac
+        s.accent = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getInt("accent", 0);
+        if (s.accent == 0 && Build.VERSION.SDK_INT >= 31) {
+            s.accent = c.getColor(s.dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
         }
-        return null;
+        s.mask = controls.mask();
+        s.brightness = controls.brightness();
+        s.volume = controls.volume();
+        s.detailOn = kind == 1 ? controls.wifiOn() : controls.bluetoothOn();
+        Date date = new Date();
+        s.text[0] = android.text.format.DateFormat.getTimeFormat(c).format(date);
+        s.text[1] = new SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(date);
+        s.text[2] = controls.battery();
+        s.text[3] = controls.internet();
+        s.text[4] = controls.wifiName();
+        s.text[5] = kind == 2 ? "Bluetooth" : "Wi-Fi";
+        readMedia(s);
+        return s;
     }
 
-    private void refresh(boolean snap) {
-        if (engine == 0) return;
+    private void readMedia(Snapshot s) {
         MediaController m = controls.media();
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        // 0 means no choice: follow the wallpaper (Android 12+) or the built-in lilac
-        int accent = getContext().getSharedPreferences("panel", Context.MODE_PRIVATE).getInt("accent", 0);
-        if (accent == 0 && Build.VERSION.SDK_INT >= 31) {
-            accent = getContext().getColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
+        s.text[6] = Controls.meta(m, MediaMetadata.METADATA_KEY_TITLE);
+        s.text[7] = Controls.meta(m, MediaMetadata.METADATA_KEY_ARTIST);
+        s.text[8] = "";
+        s.playing = Controls.playing(m);
+        s.media = m != null && (s.playing || !s.text[6].isEmpty());
+        if (m == null) return;
+        try {
+            s.text[8] = getContext().getPackageManager()
+                .getApplicationLabel(getContext().getPackageManager().getApplicationInfo(m.getPackageName(), 0)).toString();
+        } catch (Exception ignored) { }
+        MediaMetadata d = m.getMetadata();
+        PlaybackState p = m.getPlaybackState();
+        if (d == null) return;
+        Bitmap art = d.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+        if (art == null) art = d.getBitmap(MediaMetadata.METADATA_KEY_ART);
+        if (art == null) art = d.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+        s.art = Images.from(getContext(), art, 480);
+        long length = d.getLong(MediaMetadata.METADATA_KEY_DURATION);
+        if (p != null && length > 0) {
+            long at = p.getPosition();
+            if (s.playing) at += (long) ((SystemClock.elapsedRealtime() - p.getLastPositionUpdateTime()) * p.getPlaybackSpeed());
+            s.progress = at / (float) length;
         }
-        float level = dragging ? Native.get(engine, 0) : controls.brightness();
-        float volume = dragging ? Native.get(engine, 1) : controls.volume();
-        int kind = (int) Native.get(engine, 3);
-        mediaTitle = Controls.meta(m, MediaMetadata.METADATA_KEY_TITLE);
-        mediaArtist = Controls.meta(m, MediaMetadata.METADATA_KEY_ARTIST);
-        boolean media = m != null && (Controls.playing(m) || !mediaTitle.isEmpty());
-        android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
-        // leave a slice of the app behind visible, however many notifications there are
-        float maxHeight = screen.heightPixels * 0.9f / scale();
-        Native.state(engine, controls.mask(), level, volume, Controls.playing(m), media, dark, accent, maxHeight, snap);
-        Date now = new Date();
-        Native.text(engine, 0, android.text.format.DateFormat.getTimeFormat(getContext()).format(now));
-        Native.text(engine, 1, new SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now));
-        Native.text(engine, 2, controls.battery());
-        Native.text(engine, 3, controls.internet());
-        Native.text(engine, 4, controls.wifiName());
+    }
 
-        if (MediaListener.connected()) {
-            notes = MediaListener.rows();
+    /** Reads Android in the background, so no frame is ever held up. */
+    private void refresh() {
+        if (engine == 0) return;
+        if (loading) { again = true; return; }
+        loading = true;
+        int kind = kind();
+        worker.execute(() -> {
+            Snapshot s = null;
+            try {
+                s = read(kind);
+                if (MediaListener.connected()) s.notes = MediaListener.rows();
+                if (kind != 0) s.found = kind == 1 ? controls.wifiRows() : controls.bluetoothRows();
+            } catch (RuntimeException e) {
+                android.util.Log.w("QuickPanel", "refresh failed", e);
+            }
+            Snapshot done = s;
+            post(() -> {
+                loading = false;
+                if (done != null && engine != 0) apply(done);
+                if (again) { again = false; refresh(); }
+            });
+        });
+    }
+
+    private void apply(Snapshot s) {
+        now = s;
+        push(false);
+        if (s.notes == null) {
+            notes = new ArrayList<>();
+            Row ask = new Row("access");
+            ask.app = "Quick Panel";
+            ask.title = "Show notifications here";
+            ask.text = "Tap, then allow notification access";
+            ask.tap = () -> controls.open(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+            notes.add(ask);
         } else {
-            notes = new java.util.ArrayList<>();
-            notes.add(new Row("Show notifications here", "Tap, then allow notification access", false, () -> {
-                controls.open(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
-                return true;
-            }, null));
+            long expired = SystemClock.uptimeMillis() - 4000;
+            hidden.values().removeIf(when -> when < expired);
+            notes = s.notes;
+            notes.removeIf(row -> hidden.containsKey(row.key));
         }
-        Native.rows(engine, 0, notes.size(), 0);
-        if (kind != 0) {
-            boolean on = kind == 1 ? controls.wifiOn() : controls.bluetoothOn();
-            Native.text(engine, 5, kind == 1 ? "Wi-Fi" : "Bluetooth");
-            Native.detail(engine, kind, on);
-            found = kind == 1 ? controls.wifiRows() : controls.bluetoothRows();
-            long highlight = 0;
-            for (int i = 0; i < Math.min(found.size(), 60); i++) if (found.get(i).highlight) highlight |= 1L << i;
-            Native.rows(engine, 1, found.size(), highlight);
+        Native.rows(engine, 0, Row.ids(notes), Row.flags(notes));
+        if (s.kind != 0 && s.kind == kind()) {
+            Native.detail(engine, s.kind, s.detailOn);
+            found = s.found == null ? new ArrayList<>() : s.found;
+            Native.rows(engine, 1, Row.ids(found), Row.flags(found));
         }
         invalidate();
     }
 
+    private void push(boolean snap) {
+        Snapshot s = now;
+        float level = dragging ? Native.get(engine, 0) : s.brightness;
+        float volume = dragging ? Native.get(engine, 1) : s.volume;
+        String status = s.text[3];
+        int flags = (s.playing ? 1 : 0) | (s.media ? 2 : 0) | (s.dark ? 4 : 0)
+            | ("No internet".equals(status) || "Not connected".equals(status) ? 8 : 0)
+            | (s.text[4] == null || s.text[4].isEmpty() ? 0 : 16);
+        // leave a slice of the app behind visible, however many notifications there are
+        float maxHeight = getResources().getDisplayMetrics().heightPixels * 0.92f / scale();
+        Native.state(engine, s.mask, level, volume, s.progress, flags, s.accent, maxHeight, snap);
+    }
+
     private void openList(int kind) {
-        Native.detail(engine, kind, false);
+        found = new ArrayList<>();
+        Native.detail(engine, kind, kind == 1 ? controls.wifiOn() : controls.bluetoothOn());
+        now.text[5] = kind == 2 ? "Bluetooth" : "Wi-Fi";
         if (kind == 1) controls.scanWifi();
-        refresh(false);
+        refresh();
     }
 
-    /** Row and media text is drawn here so every script and emoji renders properly. */
-    private void drawText(Canvas canvas, float top) {
-        float s = scale();
-        int kind = (int) Native.get(engine, 3);
-        int color = 0xff000000 | (int) Native.get(engine, 4);
-        float[] l = Native.layout(engine);
-        java.util.List<Row> rows = kind == 0 ? notes : found;
-        canvas.save();
-        canvas.translate(left(), top);
-        canvas.scale(s, s);
-        canvas.save();
-        canvas.clipRect(0, l[0], 390, l[1]);
-        for (int i = 2; i + 3 < l.length; i += 4) {
-            int row = (int) l[i];
-            if (row >= rows.size()) continue;
-            // highlighted rows have a light background in both themes
-            int c = l[i + 3] > 0 ? 0xff1f1a26 : color;
-            line(canvas, rows.get(row).title, l[i + 1] + 18, l[i + 2] + 25, 14, c, true, 322);
-            line(canvas, rows.get(row).sub, l[i + 1] + 18, l[i + 2] + 44, 12, c, false, 322);
-        }
-        canvas.restore();
-        if (kind == 0 && l[0] > 560) {
-            line(canvas, mediaTitle.isEmpty() ? "Now playing" : mediaTitle, 32, 540, 15, Color.WHITE, true, 180);
-            line(canvas, mediaArtist, 32, 560, 12, Color.WHITE, false, 180);
-        }
-        canvas.restore();
+    @Override public String text(int source) {
+        if (source < 1000) return fixed[source];
+        if (source < 2000) return now.text[source - 1000];
+        int k = source - 2000;
+        List<Row> rows = k < 1000 ? notes : found;
+        int i = k % 1000 / 16, field = k % 1000 % 16;
+        if (i >= rows.size()) return "";
+        Row row = rows.get(i);
+        if (field == 0) return row.app;
+        if (field == 1) return row.time;
+        if (field == 2) return row.title;
+        if (field == 3) return row.text;
+        return field - 4 < row.buttonNames.length ? row.buttonNames[field - 4] : "";
     }
 
-    private void line(Canvas canvas, String text, float x, float y, float size, int color, boolean bold, float room) {
-        paint.setTextSize(size);
-        paint.setColor(color);
-        paint.setFakeBoldText(bold);
-        String one = text.replace('\n', ' ');
-        CharSequence cut = android.text.TextUtils.ellipsize(one, paint, room, android.text.TextUtils.TruncateAt.END);
-        canvas.drawText(cut, 0, cut.length(), x, y, paint);
+    @Override public Bitmap image(int source) {
+        if (source == 0) return now.art;
+        int k = source - 10, i = k / 4;
+        if (i >= notes.size()) return null;
+        Row row = notes.get(i);
+        return k % 4 == 0 ? row.icon : k % 4 == 1 ? row.large : row.picture;
     }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        refresh(true);
+        // the switches must be right in the very first frame; lists follow a moment later
+        now = read(0);
+        push(true);
+        Native.opened(engine);
+        started = true;
+        MediaListener.changed = this::refresh;
+        refresh();
         postDelayed(poll, 1000);
     }
 
     @Override protected void onDetachedFromWindow() {
+        MediaListener.changed = null;
         removeCallbacks(poll);
         removeCallbacks(longPress);
         controls.release();
+        worker.shutdown();
         if (engine != 0) { Native.destroy(engine); engine = 0; }
         super.onDetachedFromWindow();
     }
@@ -187,9 +262,14 @@ final class PanelView extends View {
         return Math.min(w / 390f, h / 700f);
     }
 
-    int sheetHeight() { return engine == 0 ? 1 : Math.round(Native.get(engine, 2) * scale()); }
+    int sheetHeight() {
+        if (engine == 0) return 1;
+        float height = Native.get(engine, 2);
+        // before the first frame the strip still needs a distance to measure the pull against
+        return Math.round((height > 0 ? height : 600) * scale());
+    }
 
-    private float left() { return (getWidth() - Math.round(390 * scale())) / 2f; }
+    private float left() { return (getWidth() - 390 * scale()) / 2f; }
 
     void setProgress(float value) {
         progress = Math.max(0, Math.min(1, value));
@@ -199,36 +279,56 @@ final class PanelView extends View {
     /** Slides to open (1) or closed (0), then runs `done`. */
     void slideTo(float target, Runnable done) {
         if (animator != null) { animator.removeAllListeners(); animator.cancel(); }
-        animator = android.animation.ValueAnimator.ofFloat(progress, target);
-        animator.setDuration(220);
-        animator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));
+        animator = ValueAnimator.ofFloat(progress, target);
+        animator.setDuration(target > 0 ? 380 : 260);
+        animator.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
         animator.addUpdateListener(a -> setProgress((float) a.getAnimatedValue()));
         if (done != null) {
-            animator.addListener(new android.animation.AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(android.animation.Animator a) { post(done); }
+            animator.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator a) { post(done); }
             });
         }
         animator.start();
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (engine == 0 || getWidth() == 0 || getHeight() == 0) return;
-        int w = Math.round(390 * scale()), h = sheetHeight();
-        if (bitmap == null || bitmap.getWidth() != w || bitmap.getHeight() != h) {
-            bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            buffer = ByteBuffer.allocateDirect(w * h * 4);
-        }
-        long now = System.nanoTime();
-        float dt = Math.min(0.05f, (now - lastFrame) / 1e9f);
-        lastFrame = now;
-        boolean moving = Native.render(engine, buffer, w, h, dt);
-        buffer.rewind();
-        bitmap.copyPixelsFromBuffer(buffer);
+        if (engine == 0 || !started) return;
+        long time = System.nanoTime();
+        // after a rest the first step is one ordinary frame, not the whole gap
+        float dt = lastFrame == 0 || time - lastFrame > 100_000_000L ? 1 / 60f : (time - lastFrame) / 1e9f;
+        lastFrame = time;
+        int[] commands = Native.frame(engine, dt);
+        float s = scale();
+        float height = Native.get(engine, 2) * s;
         // a light dim below the sheet, so the app behind stays visible
         canvas.drawColor(Color.argb(Math.round(90 * progress), 0, 0, 0));
-        canvas.drawBitmap(bitmap, left(), -(1 - progress) * h, null);
-        drawText(canvas, -(1 - progress) * h);
-        if (moving) postInvalidateOnAnimation();
+        canvas.save();
+        canvas.translate(left(), -(1 - progress) * height);
+        canvas.scale(s, s);
+        painter.draw(canvas, commands, this);
+        canvas.restore();
+        handleEvents();
+        if (commands[0] != 0) postInvalidateOnAnimation();
+    }
+
+    /** Things to do once a card has finished leaving the screen. */
+    private void handleEvents() {
+        List<Row> gone = new ArrayList<>();
+        boolean clear = false;
+        for (int e; (e = Native.event(engine)) != 0; ) {
+            if (e == 63) clear = true;
+            else if (e >= 2000 && e - 2000 < notes.size()) gone.add(notes.get(e - 2000));
+        }
+        if (!gone.isEmpty()) {
+            for (Row row : gone) {
+                if (row.dismiss != null) row.dismiss.run();
+                hidden.put(row.key, SystemClock.uptimeMillis());
+            }
+            notes = new ArrayList<>(notes);
+            notes.removeAll(gone);
+            Native.rows(engine, 0, Row.ids(notes), Row.flags(notes));
+        }
+        if (clear) { MediaListener.clearAll(); later(); }
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
@@ -242,39 +342,58 @@ final class PanelView extends View {
             case MotionEvent.ACTION_UP: kind = 2; removeCallbacks(longPress); break;
             default: kind = 3; removeCallbacks(longPress); break;
         }
-        int action = Native.touch(engine, kind, x, y);
+        int action = Native.touch(engine, kind, x, y, e.getEventTime());
+        if (action != 0 && action != 1 && action != 2 && action != 99) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        if (action != 0) handle(action);
+        if (kind >= 2) {
+            if (dragging) later();
+            dragging = false;
+        }
+        invalidate();
+        return true;
+    }
+
+    private void handle(int action) {
         if (action == 1) {
             dragging = true;
             removeCallbacks(longPress);
-            if (controls.setBrightness(Native.get(engine, 0))) closeSoon();
+            now.brightness = Native.get(engine, 0);
+            if (controls.setBrightness(now.brightness)) closeSoon();
         } else if (action == 2) {
             dragging = true;
             removeCallbacks(longPress);
-            controls.setVolume(Native.get(engine, 1));
+            now.volume = Native.get(engine, 1);
+            controls.setVolume(now.volume);
         } else if (action >= 100 && action < 120) {
             performClick();
             int tile = action - 100;
             if (tile == 9) host.screenshot();
             else if (tile == 18) post(host::lock);
             else if (controls.tap(tile)) closeSoon();
-            else later();
-        } else if (action >= 1000) {
-            java.util.List<Row> rows = action < 2000 && (int) Native.get(engine, 3) != 0 ? found : notes;
-            int i = action % 1000;
-            if (i < rows.size()) {
-                Row row = rows.get(i);
-                if (action >= 2000) {
-                    if (row.dismiss != null) row.dismiss.run();
-                } else if (row.tap.run()) {
-                    closeSoon();
-                }
+            else {
+                // show the change at once; the next reading corrects it if Android refused
+                if (tile != 15) now.mask ^= 1 << tile;
+                push(false);
                 later();
+            }
+        } else if (action >= 4000) {
+            int i = (action - 4000) / 4, k = (action - 4000) % 4;
+            if (i < notes.size() && k < notes.get(i).buttons.length) {
+                if (notes.get(i).buttons[k].run()) closeSoon(); else later();
+            }
+        } else if (action >= 1000 && action < 2000) {
+            List<Row> rows = kind() != 0 ? found : notes;
+            int i = action - 1000;
+            if (i < rows.size() && rows.get(i).tap != null) {
+                if (rows.get(i).tap.run()) closeSoon(); else later();
             }
         } else if (action >= 50 && action <= 52) {
             MediaController m = controls.media();
             if (m != null) {
                 if (action == 50) {
                     if (Controls.playing(m)) m.getTransportControls().pause(); else m.getTransportControls().play();
+                    now.playing = !now.playing;
+                    push(false);
                 } else if (action == 51) {
                     m.getTransportControls().skipToPrevious();
                 } else {
@@ -288,32 +407,25 @@ final class PanelView extends View {
         } else if (action == 61) {
             post(host::power);
         } else if (action == 62) {
-            getContext().startActivity(new android.content.Intent(getContext(), MainActivity.class)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            getContext().startActivity(new Intent(getContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             closeSoon();
-        } else if (action == 63) {
-            MediaListener.clearAll();
-            later();
         } else if (action == 70 || action == 71) {
             openList(action - 69);
         } else if (action == 72) {
-            if (controls.tap((int) Native.get(engine, 3) - 1)) closeSoon(); else later();
+            if (controls.tap(kind() - 1)) closeSoon(); else later();
         } else if (action == 73) {
-            controls.longPress((int) Native.get(engine, 3) - 1);
+            controls.longPress(kind() - 1);
             closeSoon();
         } else if (action == 74) {
             Native.detail(engine, 0, false);
-            refresh(false);
+            refresh();
         } else if (action == 99) {
             closeSoon();
         }
-        if (kind >= 2) dragging = false;
-        invalidate();
-        return true;
     }
 
     /** Give Android a moment to apply a change before reading it back. */
-    private void later() { postDelayed(() -> refresh(false), 300); }
+    private void later() { postDelayed(this::refresh, 500); }
 
     @Override public boolean performClick() { super.performClick(); return true; }
 

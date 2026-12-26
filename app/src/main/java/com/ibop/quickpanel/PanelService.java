@@ -10,7 +10,7 @@ import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
 
 /** Keeps an invisible strip over the status bar and pulls the panel down from it. */
-public class PanelService extends AccessibilityService implements PanelView.Host {
+public class PanelService extends AccessibilityService implements PanelView.Host, PopupView.Owner {
     private WindowManager windows;
     private View trigger;
     private PanelView panel;
@@ -25,12 +25,54 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         return true;
     }
 
+    private PopupView popup;
+
+    static void popup(Row row) {
+        PanelService s = running;
+        if (s != null) s.handler.post(() -> s.showPopup(row));
+    }
+
+    static void popupGone(String key) {
+        PanelService s = running;
+        if (s != null) s.handler.post(() -> { if (s.popup != null && s.popup.row.key.equals(key)) s.popup.leave(); });
+    }
+
+    static boolean on() { return running != null; }
+
+    private void showPopup(Row row) {
+        if (!getSharedPreferences("panel", MODE_PRIVATE).getBoolean("popups", true)) return;
+        // never over the lock screen, and not while the panel already lists it
+        if (panel != null || getSystemService(KeyguardManager.class).isKeyguardLocked()
+                || !getSystemService(android.os.PowerManager.class).isInteractive()) return;
+        removePopup();
+        popup = new PopupView(this, row, this);
+        WindowManager.LayoutParams p = params(popup.startWidth(), popup.startHeight(), 0);
+        p.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        p.y = statusBarHeight();
+        windows.addView(popup, p);
+    }
+
+    private void removePopup() {
+        if (popup != null) { windows.removeView(popup); popup = null; }
+    }
+
+    @Override public void popupResize(PopupView view, int height) {
+        if (view != popup) return;
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) view.getLayoutParams();
+        p.height = height;
+        windows.updateViewLayout(view, p);
+    }
+
+    @Override public void popupDone(PopupView view) {
+        if (view == popup) removePopup();
+    }
+
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final SharedPreferences.OnSharedPreferenceChangeListener settings = (prefs, key) -> {
         if ("right_only".equals(key)) resetTrigger();
     };
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { removePanel(); }
+        @Override public void onReceive(Context context, Intent intent) { removePanel(); removePopup(); }
     };
 
     @Override protected void onServiceConnected() {
@@ -108,6 +150,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     }
 
     private void show() {
+        removePopup();
         if (panel != null) { removePanel(); }
         panel = new PanelView(this, this);
         panel.setProgress(0);
@@ -131,6 +174,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         removePanel();
+        removePopup();
         resetTrigger();
     }
 
@@ -148,6 +192,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     @Override public void onDestroy() {
         running = null;
         if (tapper != null) tapper.cancel();
+        removePopup();
         removePanel();
         if (trigger != null) {
             getSharedPreferences("panel", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(settings);
