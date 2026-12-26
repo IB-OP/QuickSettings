@@ -373,6 +373,14 @@ final class PanelView extends View implements Painter.Source {
         if (action == 81) full = true;
         if (action != 0 && action != 1 && action != 2 && action != 99) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
         if (action != 0) handle(action);
+        // an upward swipe carries the sheet with it
+        float pull = Native.get(engine, 4) * s;
+        if (kind == 1 && (pull > 0 || progress < 1)) {
+            if (animator != null) { animator.removeAllListeners(); animator.cancel(); }
+            setProgress(1 - pull / Math.max(1, sheetHeight()));
+        } else if (kind >= 2 && action != 99 && progress < 1) {
+            slideTo(1, null);
+        }
         if (kind >= 2) {
             if (dragging) later();
             dragging = false;

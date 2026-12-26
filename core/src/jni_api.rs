@@ -92,7 +92,7 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_event(_e: JNIEnv, _c: JCl
     unsafe { panel(h) }.next_event()
 }
 
-/// which: 0 brightness, 1 volume, 2 sheet height, 3 open list
+/// which: 0 brightness, 1 volume, 2 sheet height, 3 open list, 4 upward pull
 #[no_mangle]
 pub extern "system" fn Java_com_ibop_quickpanel_Native_get(_e: JNIEnv, _c: JClass, h: jlong, which: jint) -> jfloat {
     let p = unsafe { panel(h) };
@@ -100,7 +100,8 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_get(_e: JNIEnv, _c: JClas
         0 => p.brightness,
         1 => p.volume,
         2 => p.height(),
-        _ => p.detail() as f32,
+        3 => p.detail() as f32,
+        _ => p.pull(),
     }
 }
 

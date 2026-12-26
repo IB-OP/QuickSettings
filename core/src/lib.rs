@@ -295,6 +295,9 @@ pub struct Panel {
     last_ms: i64,
     grab_scroll: f32,
     long_fired: bool,
+    /// how far an upward swipe has carried the sheet, and how fast the finger is going
+    pull: f32,
+    pull_speed: f32,
 }
 
 impl Default for Panel {
@@ -306,7 +309,7 @@ impl Default for Panel {
             events: Vec::new(), anim: [0.0; 20], press: [0.0; 27], pressed: None, page_pos: 0.0, detail_t: 0.0,
             knob: 0.0, play_t: 0.0, media_t: 0.0, shown: [0.5, 0.5], height: 0.0, since_open: 10.0, ripple: None,
             clearing: -1.0, drag: Drag::Undecided, start: (0.0, 0.0), last: (0.0, 0.0), last_ms: 0,
-            grab_scroll: 0.0, long_fired: false,
+            grab_scroll: 0.0, long_fired: false, pull: 0.0, pull_speed: 0.0,
         }
     }
 }
@@ -328,6 +331,9 @@ impl Panel {
     pub fn opened(&mut self) { self.since_open = 0.0; }
 
     pub fn detail(&self) -> i32 { self.detail }
+
+    /// While swiping up to close: how far the sheet should have moved with the finger.
+    pub fn pull(&self) -> f32 { self.pull }
 
     pub fn set_detail(&mut self, kind: i32) {
         if kind != self.detail {
@@ -575,6 +581,8 @@ impl Panel {
                 self.last_ms = ms;
                 self.long_fired = false;
                 self.pressed = None;
+                self.pull = 0.0;
+                self.pull_speed = 0.0;
                 self.drag = Drag::Undecided;
                 // a touch stops a moving list instead of opening something
                 let flying = self.velocity.abs() > 60.0;
@@ -636,6 +644,13 @@ impl Panel {
                         self.page_pos = if p < 0.0 { p * 0.25 } else if p > 1.0 { 1.0 + (p - 1.0) * 0.25 } else { p };
                         NONE
                     }
+                    Drag::Close if !self.popup => {
+                        // less the slack used to tell a swipe from a tap, so it does not jump
+                        self.pull = (-dy - 9.0).max(0.0);
+                        let dt = (ms - self.last_ms).max(1) as f32 / 1000.0;
+                        self.pull_speed = self.pull_speed * 0.3 + (y - self.last.1) / dt * 0.7;
+                        NONE
+                    }
                     _ => NONE,
                 };
                 self.last = (x, y);
@@ -646,6 +661,9 @@ impl Panel {
                 let drag = std::mem::replace(&mut self.drag, Drag::Undecided);
                 let pressed = self.pressed.take();
                 let (dx, dy) = (x - self.start.0, y - self.start.1);
+                let pull = std::mem::take(&mut self.pull);
+                // a finger that stopped before lifting was not a flick
+                let speed = if ms - self.last_ms > 100 { 0.0 } else { self.pull_speed };
                 match drag {
                     Drag::Expand if dy > 70.0 => { self.full = true; EXPANDED_FULL }
                     Drag::Row(i) => {
@@ -671,12 +689,14 @@ impl Panel {
                             _ => NONE,
                         }
                     }
-                    Drag::Close if !self.popup && dy < -60.0 && dy.abs() > dx.abs() => CLOSE,
+                    // flicked up, or carried far enough and not on its way back down
+                    Drag::Close if !self.popup && pull > 20.0 && dy.abs() > dx.abs()
+                        && (speed < -450.0 || (pull > (self.height() * 0.25).min(180.0) && speed < 150.0)) => CLOSE,
                     Drag::Undecided if !self.long_fired => pressed.map_or(NONE, |p| self.release(p, x, y)),
                     _ => NONE,
                 }
             }
-            _ => { self.drag = Drag::Undecided; self.pressed = None; NONE }
+            _ => { self.drag = Drag::Undecided; self.pressed = None; self.pull = 0.0; NONE }
         }
     }
 

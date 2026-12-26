@@ -195,3 +195,25 @@ fn split_screens_keep_notifications_and_controls_apart() {
     assert!(controls.visible_rows().is_empty());
     assert_eq!(tap(&mut controls, t.x + 5.0, t.y + 5.0), TILE + 4);
 }
+
+#[test]
+fn the_sheet_follows_an_upward_swipe() {
+    let mut p = Panel::default();
+    p.touch(DOWN, 200.0, 450.0, 0);
+    p.touch(MOVE, 200.0, 350.0, 200);
+    assert_eq!(p.pull(), 91.0);
+    p.touch(MOVE, 200.0, 250.0, 400);
+    assert_eq!(p.pull(), 191.0);
+    // held still, then let go: far enough to close
+    assert_eq!(p.touch(UP, 200.0, 250.0, 900), CLOSE);
+    // a short slow drag springs back
+    p.touch(DOWN, 200.0, 450.0, 0);
+    p.touch(MOVE, 200.0, 390.0, 300);
+    assert_eq!(p.touch(UP, 200.0, 390.0, 800), NONE);
+    assert_eq!(p.pull(), 0.0);
+    // pulled up and then thrown back down stays open
+    p.touch(DOWN, 200.0, 450.0, 0);
+    p.touch(MOVE, 200.0, 150.0, 100);
+    p.touch(MOVE, 200.0, 250.0, 150);
+    assert_eq!(p.touch(UP, 200.0, 250.0, 160), NONE);
+}
