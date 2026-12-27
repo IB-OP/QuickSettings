@@ -362,6 +362,30 @@ public class MainActivity extends Activity implements PanelView.Host {
         add(page, row, -1, -2, 8);
     }
 
+    private void typeAccent() {
+        EditText input = new EditText(this);
+        input.setHint("#FF6600");
+        input.setSingleLine();
+        new AlertDialog.Builder(this).setTitle("Hex colour").setView(input)
+            .setPositiveButton("Save", (dialog, which) -> {
+                String hex = input.getText().toString().trim().replace("#", "");
+                if (hex.matches("[0-9a-fA-F]{6}")) saveAccent(Color.parseColor("#" + hex));
+                else Toast.makeText(this, "Use six characters, such as #FF6600", Toast.LENGTH_LONG).show();
+            })
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private void saveAccent(int colour) {
+        prefs().edit().putInt("accent", colour).apply();
+        build(false);
+    }
+
+    private void open(String action, boolean forThisApp) {
+        Intent i = new Intent(action);
+        if (forThisApp) i.setData(Uri.parse("package:" + getPackageName()));
+        try { startActivity(i); } catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+    }
+
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) { build(false); }
 
     @Override public void close() {
