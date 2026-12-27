@@ -172,6 +172,10 @@ public class MainActivity extends Activity implements PanelView.Host {
         panelStyle();
         if (prefs().getInt("mode", 0) != 2) swipeArea();
 
+        section("PHONE SETTINGS");
+        toggle("Material settings", "Your phone's Settings, redrawn in your colours. Tap Original to see theirs", "mirror", true);
+        step(0, "Try it", "Opens your phone's Settings", false, () -> open(Settings.ACTION_SETTINGS, false));
+
         section("LOCK SCREEN");
         lockOptions();
 

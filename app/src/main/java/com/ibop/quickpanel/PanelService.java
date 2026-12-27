@@ -17,6 +17,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     private PanelView panel;
     private RecentsView recents;
     private LockScreen lockScreen;
+    private SettingsMirror mirror;
     private View navCover, navProbe;
     private long replaced;
     private View handle;
@@ -103,6 +104,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     private final SharedPreferences.OnSharedPreferenceChangeListener settings = (prefs, key) -> {
         if ("right_only".equals(key) || "mode".equals(key) || "statusbar".equals(key) || "theme".equals(key)) resetTrigger();
         if ("handle".equals(key)) addHandle();
+        if ("mirror".equals(key) || "theme".equals(key) || "accent".equals(key)) mirror.hide();
         if ("nav_recents".equals(key)) addNavCover();
     };
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
@@ -115,6 +117,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
                 removePanel();
                 removePopup();
                 removeRecents();
+                mirror.hide();
                 // ready before the screen comes on again
                 lockScreen.show();
             }
@@ -125,6 +128,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         windows = getSystemService(WindowManager.class);
         tapper = new TileTapper(this);
         lockScreen = new LockScreen(this, this);
+        mirror = new SettingsMirror(this);
         running = this;
         addTrigger();
         addHandle();
@@ -427,6 +431,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         removePanel();
         removePopup();
         removeRecents();
+        mirror.hide();
         resetTrigger();
         addHandle();
         addNavCover();
@@ -442,8 +447,23 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || event.getPackageName() == null) return;
+        if (event.getPackageName() == null) return;
         String app = event.getPackageName().toString();
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // everything else is only of interest for the copy of Settings
+            if (mirror != null && mirror.settings(app)) mirror.changed();
+            return;
+        }
+        if (mirror != null && !app.equals("android")) {
+            boolean activity = Recents.activity(this, app, event.getClassName());
+            // the notification shade has to come out in front
+            if (app.contains("systemui")) {
+                String name = (event.getClassName() + " " + event.getText()).toLowerCase(java.util.Locale.ROOT);
+                if (name.contains("shade") || name.contains("quick settings")) mirror.peek(true);
+            } else {
+                mirror.screen(app, activity);
+            }
+        }
         // an alarm, call or camera opening above the lock screen must not be hidden by ours
         if (lockScreen != null && lockScreen.settled() && !app.equals(getPackageName()) && !app.equals(Recents.launcher(this))
                 && (app.contains("incallui") || app.contains("dialer") || app.contains("clock") || app.contains("alarm") || app.contains("camera"))) {
@@ -494,6 +514,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         handler.removeCallbacks(snap);
         removeNavCover();
         if (lockScreen != null) lockScreen.hide();
+        if (mirror != null) mirror.hide();
         removeRecents();
         if (handle != null) { windows.removeView(handle); handle = null; }
         removePopup();
