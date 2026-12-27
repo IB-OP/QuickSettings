@@ -21,14 +21,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Notification access: supplies the notification cards and popups, and lets the panel see media sessions. */
+/** Notification access: supplies the notification cards, and lets the panel see media sessions. */
 public class MediaListener extends NotificationListenerService {
     private static volatile MediaListener instance;
     /** Run on the main thread whenever the notifications change. */
-    static Runnable changed, statusChanged;
+    static Runnable changed;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Set<String> alerted = new HashSet<>();
     private final Map<String, Bitmap> appIcons = new HashMap<>();
     private final Map<String, Cached> cache = new HashMap<>();
 
@@ -45,35 +44,11 @@ public class MediaListener extends NotificationListenerService {
 
     private void notifyChanged() {
         if (changed != null) main.post(changed);
-        if (statusChanged != null) main.post(statusChanged);
     }
 
-    @Override public void onNotificationRemoved(StatusBarNotification n) {
-        alerted.remove(n.getKey());
-        PanelService.popupGone(n.getKey());
-        notifyChanged();
-    }
+    @Override public void onNotificationRemoved(StatusBarNotification n) { notifyChanged(); }
 
-    @Override public void onNotificationPosted(StatusBarNotification n, RankingMap ranking) {
-        notifyChanged();
-        Notification note = n.getNotification();
-        boolean again = !alerted.add(n.getKey());
-        if (again && (note.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0) return;
-        // pop up only what Android itself would pop up. Calls and alarms stay with the system,
-        // unless its banners are switched off, when ours has to stand in
-        boolean ringing = Notification.CATEGORY_CALL.equals(note.category) || Notification.CATEGORY_ALARM.equals(note.category);
-        boolean standIn = ringing && SystemPopups.hidden(this);
-        if ((note.flags & Notification.FLAG_GROUP_SUMMARY) != 0 || getPackageName().equals(n.getPackageName())) return;
-        if (!standIn && (ringing || (note.flags & Notification.FLAG_ONGOING_EVENT) != 0)) return;
-        Ranking rank = new Ranking();
-        if (!ranking.getRanking(n.getKey(), rank)) return;
-        if (rank.getImportance() < NotificationManager.IMPORTANCE_HIGH || !rank.matchesInterruptionFilter()) return;
-        Row row = row(n);
-        if (row != null) {
-            row.ringing = standIn;
-            PanelService.popup(row);
-        }
-    }
+    @Override public void onNotificationPosted(StatusBarNotification n) { notifyChanged(); }
 
     /** Newest first. Safe to call from a background thread. */
     static List<Row> rows() {
@@ -246,27 +221,6 @@ public class MediaListener extends NotificationListenerService {
         } catch (Exception e) {
             android.util.Log.w("QuickPanel", "could not dismiss", e);
         }
-    }
-
-    /** Small icons for the custom status bar, one per app. */
-    static List<android.graphics.drawable.Drawable> statusIcons() {
-        List<android.graphics.drawable.Drawable> out = new ArrayList<>();
-        MediaListener self = instance;
-        if (self == null) return out;
-        try {
-            Set<String> apps = new HashSet<>();
-            RankingMap ranking = self.getCurrentRanking();
-            Ranking rank = new Ranking();
-            for (StatusBarNotification n : self.getActiveNotifications()) {
-                // silent ones have no icon in the real status bar either
-                if (ranking.getRanking(n.getKey(), rank) && rank.getImportance() < NotificationManager.IMPORTANCE_LOW) continue;
-                if (n.getNotification().getSmallIcon() == null || !apps.add(n.getPackageName())) continue;
-                android.graphics.drawable.Drawable d = n.getNotification().getSmallIcon().loadDrawable(self);
-                if (d != null) out.add(d.mutate());
-                if (out.size() == 5) break;
-            }
-        } catch (Exception ignored) { }
-        return out;
     }
 
     static void clearAll() {

@@ -13,16 +13,14 @@ public class PasswordActivity extends Activity {
         super.onCreate(saved);
         String ssid = getIntent().getStringExtra("ssid");
         String type = getIntent().getStringExtra("type");
-        if (ssid == null || !("wpa2".equals(type) || "wpa3".equals(type))) { finish(); return; }
+        if (ssid == null || !"wpa2".equals(type)) { finish(); return; }
         EditText input = new EditText(this);
         input.setHint("Password");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         new AlertDialog.Builder(this).setTitle(ssid).setView(input)
             .setPositiveButton("Connect", (d, w) -> {
                 String password = input.getText().toString();
-                boolean sent = "wpa2".equals(type) && Controls.connect(this, ssid, password);
-                if (!sent) sent = Controls.shell("cmd wifi connect-network " + Controls.quote(ssid) + " " + type + " "
-                    + Controls.quote(password));
+                boolean sent = Controls.connect(this, ssid, password);
                 Toast.makeText(this, sent ? "Connecting to " + ssid : "Could not connect. Use Wi-Fi settings.", Toast.LENGTH_SHORT).show();
                 finish();
             })

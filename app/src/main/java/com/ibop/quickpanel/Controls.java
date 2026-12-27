@@ -5,6 +5,7 @@ import android.app.NotificationManager;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.res.Configuration;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.net.wifi.ScanResult;
 import android.net.wifi.WifiConfiguration;
@@ -35,9 +36,7 @@ import android.os.Looper;
 import android.provider.AlarmClock;
 import android.provider.Settings;
 import android.widget.Toast;
-import java.lang.reflect.Method;
 import java.util.List;
-import rikka.shizuku.Shizuku;
 
 /** The Android side of each tile. Tile numbers match LABELS in core/src/lib.rs. */
 final class Controls {
@@ -88,8 +87,8 @@ final class Controls {
     boolean tap(int tile) {
         boolean on = (mask() & (1 << tile)) != 0;
         switch (tile) {
-            case 0: return !setWifi(!on) && !shell("svc wifi " + (on ? "disable" : "enable")) && viaSystemTile(tile);
-            case 1: return !setBluetooth(!on) && !shell("cmd bluetooth_manager " + (on ? "disable" : "enable")) && viaSystemTile(tile);
+            case 0: return !setWifi(!on) && viaSystemTile(tile);
+            case 1: return !setBluetooth(!on) && viaSystemTile(tile);
             case 2: {
                 NotificationManager n = c.getSystemService(NotificationManager.class);
                 if (!n.isNotificationPolicyAccessGranted()) return open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
@@ -101,12 +100,7 @@ final class Controls {
                 if (!Settings.System.canWrite(c)) return requestWrite();
                 Settings.System.putInt(c.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, on ? 0 : 1);
                 return false;
-            case 7: return !shell("cmd connectivity airplane-mode " + (on ? "disable" : "enable")) && viaSystemTile(tile);
-            case 10: return viaSystemTile(tile);
-            case 11: return !shell("cmd location set-location-enabled " + !on) && viaSystemTile(tile);
-            case 12: return !shell("svc data " + (on ? "disable" : "enable")) && viaSystemTile(tile);
-            case 13: return !shell("cmd power set-mode " + (on ? 0 : 1)) && viaSystemTile(tile);
-            case 14: return !shell("cmd uimode night " + (on ? "no" : "yes")) && viaSystemTile(tile);
+            case 7: case 10: case 11: case 12: case 13: case 14: return viaSystemTile(tile);
             case 15: {
                 AudioManager audio = c.getSystemService(AudioManager.class);
                 // ring, then vibrate, then silent
@@ -119,8 +113,7 @@ final class Controls {
                 } catch (SecurityException e) { return open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS); }
                 return false;
             }
-            case 16: return !shell("svc nfc " + (on ? "disable" : "enable")) && viaSystemTile(tile);
-            case 19: return !shell("cmd netpolicy set restrict-background " + !on) && viaSystemTile(tile);
+            case 16: case 19: return viaSystemTile(tile);
             default: return longPress(tile);
         }
     }
@@ -259,7 +252,7 @@ final class Controls {
             say("Connecting to " + name);
             return false;
         }
-        if (type.equals("wpa3") && !shizukuReady()) return open(Settings.ACTION_WIFI_SETTINGS);
+        if (type.equals("wpa3")) return open(Settings.ACTION_WIFI_SETTINGS);
         c.startActivity(new Intent(c, PasswordActivity.class).putExtra("ssid", name).putExtra("type", type)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         return true;
@@ -282,9 +275,6 @@ final class Controls {
             return id != -1 && wifi.enableNetwork(id, true);
         } catch (SecurityException e) { return false; }
     }
-
-    /** Safe single quoting for sh: network names are chosen by strangers. */
-    static String quote(String text) { return "'" + text.replace("'", "'\\''") + "'"; }
 
     List<Row> bluetoothRows() {
         List<Row> out = new ArrayList<>();
@@ -311,14 +301,56 @@ final class Controls {
         return out;
     }
 
-    float volume() {
-        AudioManager audio = c.getSystemService(AudioManager.class);
-        return audio.getStreamVolume(AudioManager.STREAM_MUSIC) / (float) audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+    // ---- volumes, in the order the engine draws them after brightness
+
+    private static final int[] STREAMS = {AudioManager.STREAM_MUSIC, AudioManager.STREAM_VOICE_CALL,
+        AudioManager.STREAM_RING, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_ALARM};
+
+    private int lowest(int stream) {
+        return Build.VERSION.SDK_INT >= 28 ? c.getSystemService(AudioManager.class).getStreamMinVolume(stream) : 0;
     }
 
-    void setVolume(float value) {
+    /** Brightness, then media, call, ring, notification and alarm volume, each 0..1. */
+    float[] levels() {
         AudioManager audio = c.getSystemService(AudioManager.class);
-        audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(value * audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), 0);
+        float[] out = new float[6];
+        out[0] = brightness();
+        for (int i = 0; i < STREAMS.length; i++) {
+            int low = lowest(STREAMS[i]), high = audio.getStreamMaxVolume(STREAMS[i]);
+            out[i + 1] = Math.max(0, audio.getStreamVolume(STREAMS[i]) - low) / (float) Math.max(1, high - low);
+        }
+        return out;
+    }
+
+    /** `which` counts as in levels(): 1 is media. Returns true if a settings screen had to be opened. */
+    boolean setVolume(int which, float value) {
+        AudioManager audio = c.getSystemService(AudioManager.class);
+        int stream = STREAMS[which - 1];
+        int low = lowest(stream), high = audio.getStreamMaxVolume(stream);
+        try {
+            audio.setStreamVolume(stream, low + Math.round(value * (high - low)), 0);
+        } catch (SecurityException e) {
+            // silencing the ringer counts as Do Not Disturb
+            return open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+        }
+        return false;
+    }
+
+    boolean ringMuted() {
+        AudioManager audio = c.getSystemService(AudioManager.class);
+        return audio.getRingerMode() != AudioManager.RINGER_MODE_NORMAL || audio.getStreamVolume(AudioManager.STREAM_RING) == 0;
+    }
+
+    /** Where music is coming out. */
+    String output() {
+        String wired = null;
+        for (AudioDeviceInfo d : c.getSystemService(AudioManager.class).getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            int type = d.getType();
+            if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) return String.valueOf(d.getProductName());
+            if (type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || type == AudioDeviceInfo.TYPE_WIRED_HEADSET) wired = "Headphones";
+            if (type == AudioDeviceInfo.TYPE_USB_HEADSET) wired = "USB headset";
+        }
+        return wired != null ? wired : "Phone speaker";
     }
 
     private void toggleTorch(boolean on) {
@@ -328,22 +360,6 @@ final class Controls {
                 if (Boolean.TRUE.equals(flash)) { camera.setTorchMode(id, on); torchOn = on; return; }
             }
         } catch (Exception e) { say("Torch is not available"); }
-    }
-
-    /** Runs a command through Shizuku. False if Shizuku is not running or not allowed. */
-    static boolean shizukuReady() {
-        try { return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED; }
-        catch (Exception e) { return false; }
-    }
-
-    static boolean shell(String command) {
-        try {
-            if (!shizukuReady()) return false;
-            Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
-            m.setAccessible(true);
-            m.invoke(null, new String[]{"sh", "-c", command}, null, null);
-            return true;
-        } catch (Exception e) { return false; }
     }
 
     boolean open(String action) {

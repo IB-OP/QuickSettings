@@ -6,6 +6,7 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -20,16 +21,23 @@ import java.util.Locale;
  */
 final class TileTapper {
     private final AccessibilityService service;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean busy;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    /** Reading another app's screen is slow, so none of it happens where the panel is drawn. */
+    private final HandlerThread thread = new HandlerThread("tiles");
+    private final Handler handler;
+    private volatile boolean busy;
 
-    TileTapper(AccessibilityService service) { this.service = service; }
+    TileTapper(AccessibilityService service) {
+        this.service = service;
+        thread.start();
+        handler = new Handler(thread.getLooper());
+    }
 
     boolean busy() { return busy; }
 
-    void cancel() { handler.removeCallbacksAndMessages(null); busy = false; }
+    void close() { handler.removeCallbacksAndMessages(null); thread.quitSafely(); busy = false; }
 
-    /** `uncover` removes whatever hides the screen; `done` runs once the shade is closed again. */
+    /** `uncover` removes whatever hides the screen; `done` runs once the shade is closed again. All run on the main thread. */
     void tap(String[] labels, Runnable uncover, Runnable done, Runnable notFound) {
         if (busy) return;
         busy = true;
@@ -43,17 +51,18 @@ final class TileTapper {
             long now = SystemClock.uptimeMillis();
             List<AccessibilityNodeInfo> roots = systemRoots();
             for (AccessibilityNodeInfo root : roots) {
-                AccessibilityNodeInfo tile = find(root, labels, 0);
+                AccessibilityNodeInfo tile = find(root, labels);
                 if (tile != null) {
+                    android.util.Log.i("QuickPanel", "pressing " + labels[0] + " after " + (now - started) + " ms");
                     click(tile);
                     handler.postDelayed(() -> finish(labels, done), 130);
                     return;
                 }
             }
             // some phones do not report windows that are covered: show the screen and keep looking
-            if (now - started > 700) uncover.run();
+            if (now - started > 1500) main.post(uncover);
             // give the shade time to arrive, then try the following pages
-            if (now - started > 900 && now - scrolled > 350 && page < 4) {
+            if (now - started > 1300 && now - scrolled > 450 && page < 4) {
                 for (AccessibilityNodeInfo root : roots) {
                     if (scroll(root, 0)) {
                         look(labels, uncover, done, notFound, started, page + 1, now);
@@ -61,9 +70,10 @@ final class TileTapper {
                     }
                 }
             }
-            if (now - started > 2800) {
+            if (now - started > 4000) {
+                android.util.Log.w("QuickPanel", "no tile " + labels[0] + " among " + roots.size() + " system windows");
                 finish(labels, done);
-                handler.postDelayed(notFound, 250);
+                main.postDelayed(notFound, 500);
                 return;
             }
             look(labels, uncover, done, notFound, started, page, scrolled);
@@ -96,8 +106,8 @@ final class TileTapper {
     }
 
     /** A tall system window is the panel, whatever it is showing: toggles or notifications. */
-    private boolean shadeOpen(String[] labels) {
-        int screen = LockScreen.screen(service).heightPixels;
+    private boolean shadeWindow() {
+        android.util.DisplayMetrics screen = Looks.screen(service);
         Rect bounds = new Rect();
         for (AccessibilityWindowInfo window : service.getWindows()) {
             if (window.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
@@ -106,10 +116,14 @@ final class TileTapper {
             window.getBoundsInScreen(bounds);
             CharSequence title = window.getTitle();
             boolean volume = title != null && title.toString().toLowerCase(Locale.ROOT).contains("volume");
-            if (!volume && bounds.height() > screen / 2 && bounds.width() > LockScreen.screen(service).widthPixels / 2) return true;
+            if (!volume && bounds.height() > screen.heightPixels / 2 && bounds.width() > screen.widthPixels / 2) return true;
         }
+        return false;
+    }
+
+    private boolean tileShowing(String[] labels) {
         for (AccessibilityNodeInfo root : systemRoots()) {
-            if (find(root, labels, 0) != null) return true;
+            if (find(root, labels) != null) return true;
         }
         return false;
     }
@@ -117,19 +131,21 @@ final class TileTapper {
     /** Looks again, and keeps closing for as long as the panel is still there. */
     private void confirm(String[] labels, Runnable done, int tries) {
         handler.postDelayed(() -> {
-            if (shadeOpen(labels) && tries < 4) {
+            boolean window = shadeWindow();
+            if ((window || tileShowing(labels)) && tries < 6) {
                 collapse();
-                // Back as well, for phones that ignore the rest
-                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+                // Back as a last resort, for phones that ignore the rest. Not before the panel has had
+                // time to slide away: a Back sent while it is leaving reaches the app behind
+                if (window && tries >= 2) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
                 confirm(labels, done, tries + 1);
             } else {
                 busy = false;
-                done.run();
+                main.post(done);
                 // some phones finish opening late, after they were told to close
                 handler.postDelayed(this::collapse, 350);
                 handler.postDelayed(this::collapse, 1100);
             }
-        }, 300);
+        }, tries == 0 ? 160 : 320);
     }
 
     private List<AccessibilityNodeInfo> systemRoots() {
@@ -137,6 +153,12 @@ final class TileTapper {
         for (AccessibilityWindowInfo window : service.getWindows()) {
             AccessibilityNodeInfo root = window.getRoot();
             if (root == null || root.getPackageName() == null) continue;
+            // the status bar has icons named like tiles, and is not the panel
+            Rect bounds = new Rect();
+            window.getBoundsInScreen(bounds);
+            android.util.DisplayMetrics screen = Looks.screen(service);
+            if (bounds.height() < screen.heightPixels / 4 || bounds.width() < screen.widthPixels / 3) continue;
+            root.refresh();
             String name = root.getPackageName().toString();
             if (name.contains("systemui") || name.startsWith("com.oplus.") || name.startsWith("com.coloros.")) out.add(root);
         }
@@ -154,14 +176,38 @@ final class TileTapper {
         return false;
     }
 
-    private AccessibilityNodeInfo find(AccessibilityNodeInfo node, String[] labels, int depth) {
+    /**
+     * The tile with one of these names. A tile's own description is trusted first: other tiles can
+     * show the same words underneath (mobile data says "Airplane mode" while that is on).
+     */
+    private AccessibilityNodeInfo find(AccessibilityNodeInfo root, String[] labels) {
+        AccessibilityNodeInfo named = search(root, labels, 0, false);
+        return named != null ? named : search(root, labels, 0, true);
+    }
+
+    private AccessibilityNodeInfo search(AccessibilityNodeInfo node, String[] labels, int depth, boolean byText) {
         if (node == null || depth > 40) return null;
-        if (node.isVisibleToUser() && (matches(node.getContentDescription(), labels) || matches(node.getText(), labels))) return node;
+        if (depth < 3) node.refresh();
+        if (node.isVisibleToUser()) {
+            boolean found = byText ? matches(node.getText(), labels) && !belongsElsewhere(node, labels)
+                : matches(node.getContentDescription(), labels);
+            if (found) return node;
+        }
         for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo found = find(node.getChild(i), labels, depth + 1);
+            AccessibilityNodeInfo found = search(node.getChild(i), labels, depth + 1, byText);
             if (found != null) return found;
         }
         return null;
+    }
+
+    /** Is this text part of a tile that calls itself something else? */
+    private static boolean belongsElsewhere(AccessibilityNodeInfo node, String[] labels) {
+        AccessibilityNodeInfo up = node.getParent();
+        for (int i = 0; up != null && i < 4; i++, up = up.getParent()) {
+            CharSequence name = up.getContentDescription();
+            if (name != null && name.length() > 0) return !matches(name, labels);
+        }
+        return false;
     }
 
     private void click(AccessibilityNodeInfo tile) {

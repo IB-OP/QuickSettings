@@ -11,6 +11,7 @@ import android.media.session.MediaController;
 import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.SystemClock;
+import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -28,18 +29,23 @@ import java.util.concurrent.Executors;
 /** Paints what the engine lays out and passes touches to it. */
 final class PanelView extends View implements Painter.Source {
     interface Host {
-        void close(); void power(); void screenshot(); void lock(); void recents();
+        void close(); void power(); void screenshot(); void lock();
         /** Close because another screen has been opened. */
         default void opened() { close(); }
+        /** The window behind the sheet is blurred. */
+        default boolean blurred() { return false; }
+        /** Let touches through to whatever is underneath. */
+        default void passTouches(View view, boolean through) { }
     }
 
     /** Everything read from Android in one go, off the main thread. */
     private static final class Snapshot {
         int mask, kind;
-        float brightness, volume, progress;
-        boolean dark, playing, media, detailOn;
+        float[] levels = new float[6];
+        float progress;
+        boolean dark, playing, media, detailOn, muted;
         int accent;
-        final String[] text = new String[9];
+        final String[] text = new String[11];
         Bitmap art;
         List<Row> notes, found;
     }
@@ -65,6 +71,9 @@ final class PanelView extends View implements Painter.Source {
     private final int view;
     private boolean full;
     private boolean covering;
+    /** What was on screen before the system panel was opened underneath. */
+    private Bitmap still;
+    private final Paint backing = new Paint();
 
     private final Runnable longPress = () -> {
         if (engine == 0) return;
@@ -95,7 +104,7 @@ final class PanelView extends View implements Painter.Source {
         setContentDescription("Quick panel");
     }
 
-    private int kind() { return engine == 0 ? 0 : (int) Native.get(engine, 3); }
+    private int kind() { return engine == 0 ? 0 : (int) Native.get(engine, 7); }
 
     private Snapshot read(int kind) {
         Context c = getContext();
@@ -108,8 +117,8 @@ final class PanelView extends View implements Painter.Source {
             s.accent = c.getColor(s.dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
         }
         s.mask = controls.mask();
-        s.brightness = controls.brightness();
-        s.volume = controls.volume();
+        s.levels = controls.levels();
+        s.muted = controls.ringMuted();
         s.detailOn = kind == 1 ? controls.wifiOn() : controls.bluetoothOn();
         Date date = new Date();
         s.text[0] = android.text.format.DateFormat.getTimeFormat(c).format(date);
@@ -119,6 +128,8 @@ final class PanelView extends View implements Painter.Source {
         s.text[4] = controls.wifiName();
         s.text[5] = kind == 2 ? "Bluetooth" : "Wi-Fi";
         readMedia(s);
+        s.text[9] = "Playing " + (s.text[8].isEmpty() ? "media" : s.text[8]) + " on";
+        s.text[10] = controls.output();
         return s;
     }
 
@@ -151,7 +162,8 @@ final class PanelView extends View implements Painter.Source {
 
     /** Reads Android in the background, so no frame is ever held up. */
     private void refresh() {
-        if (engine == 0) return;
+        // while covered the switches keep what was just asked for, and are read again afterwards
+        if (engine == 0 || covering) return;
         if (loading) { again = true; return; }
         loading = true;
         int kind = kind();
@@ -167,7 +179,7 @@ final class PanelView extends View implements Painter.Source {
             Snapshot done = s;
             post(() -> {
                 loading = false;
-                if (done != null && engine != 0) apply(done);
+                if (done != null && engine != 0 && !covering) apply(done);
                 if (again) { again = false; refresh(); }
             });
         });
@@ -199,12 +211,19 @@ final class PanelView extends View implements Painter.Source {
         invalidate();
     }
 
-    /** Hides the system panel while a tile in it is being pressed. */
-    void cover(boolean on) {
+    /**
+     * Keeps the screen looking as it did while a tile is pressed in the system panel underneath.
+     * `picture` is what was on screen, or null on phones too old to give us one.
+     */
+    void cover(boolean on, Bitmap picture) {
         covering = on;
-        if (host instanceof PanelService) ((PanelService) host).passTouches(this, on);
+        still = picture;
+        host.passTouches(this, on);
         invalidate();
     }
+
+    /** Reads the switches again, after something outside the panel changed one. */
+    void sync() { refresh(); }
 
     private void sendMode() {
         int height = getHeight() > 0 ? getHeight() : getResources().getDisplayMetrics().heightPixels;
@@ -230,15 +249,16 @@ final class PanelView extends View implements Painter.Source {
         if (started) full |= Native.isFull(engine);
         sendMode();
         Snapshot s = now;
-        float level = dragging ? Native.get(engine, 0) : s.brightness;
-        float volume = dragging ? Native.get(engine, 1) : s.volume;
+        float[] levels = s.levels.clone();
+        if (dragging) for (int i = 0; i < levels.length; i++) levels[i] = Native.get(engine, i);
         String status = s.text[3];
         int flags = (s.playing ? 1 : 0) | (s.media ? 2 : 0) | (s.dark ? 4 : 0)
             | ("No internet".equals(status) || "Not connected".equals(status) ? 8 : 0)
-            | (s.text[4] == null || s.text[4].isEmpty() ? 0 : 16);
+            | (s.text[4] == null || s.text[4].isEmpty() ? 0 : 16)
+            | (s.muted ? 32 : 0) | (host.blurred() ? 64 : 0);
         // leave a slice of the app behind visible, however many notifications there are
         float maxHeight = getResources().getDisplayMetrics().heightPixels * 0.92f / scale();
-        Native.state(engine, s.mask, level, volume, s.progress, flags, s.accent, maxHeight, snap);
+        Native.state(engine, s.mask, levels, s.progress, flags, s.accent, maxHeight, snap);
     }
 
     private void openList(int kind) {
@@ -302,16 +322,27 @@ final class PanelView extends View implements Painter.Source {
     /** Width of the design: two 390 columns side by side in landscape. */
     private int units() { return wide() ? 780 : 390; }
 
-    /** Pixels per dp of the design. */
+    /** Room to leave at both sides for a camera hole or notch. */
+    private int margin() {
+        if (Build.VERSION.SDK_INT < 28 || getRootWindowInsets() == null) return 0;
+        DisplayCutout cutout = getRootWindowInsets().getDisplayCutout();
+        return cutout == null ? 0 : Math.max(cutout.getSafeInsetLeft(), cutout.getSafeInsetRight());
+    }
+
+    /**
+     * Pixels per dp of the design. Upright it fits the width. On its side it stays at a comfortable
+     * touch size and scrolls, instead of shrinking to fit the little height there is.
+     */
     private float scale() {
         int w = screenWidth(), h = screenHeight();
-        // the split screens in landscape are one column that scrolls
-        return Math.min(w / (float) units(), h / (w > h ? 530f : 700f));
+        float density = getResources().getDisplayMetrics().density;
+        if (w <= h) return Math.min(w / 390f, h / 700f);
+        return Math.min((w - 2 * margin()) / (float) units(), density * 1.15f);
     }
 
     int sheetHeight() {
         if (engine == 0) return 1;
-        float height = Native.get(engine, 2);
+        float height = Native.get(engine, 6);
         // before the first frame the strip still needs a distance to measure the pull against
         return Math.round((height > 0 ? height : 600) * scale());
     }
@@ -346,9 +377,33 @@ final class PanelView extends View implements Painter.Source {
         lastFrame = time;
         int[] commands = Native.frame(engine, dt);
         float s = scale();
-        float height = Native.get(engine, 2) * s;
+        float height = Native.get(engine, 6) * s;
         // a light dim below the sheet, so the app behind stays visible
-        canvas.drawColor(covering ? 0xff0c0a10 : Color.argb(Math.round(90 * progress), 0, 0, 0));
+        if (covering) {
+            // nothing of the system panel may show, and nothing should seem to change
+            int colour = Native.backing(engine);
+            if (still != null) {
+                int[] at = new int[2];
+                getLocationOnScreen(at);
+                canvas.drawBitmap(still, -at[0], -at[1], null);
+                backing.setColor(colour);
+                backing.setAlpha(255);
+                // the same rounded bottom the sheet has, until it reaches the end of the screen
+                float corner = height < getHeight() - 1 ? 32 * s : 0;
+                canvas.drawRoundRect(left(), -corner, left() + units() * s, height, corner, corner, backing);
+            } else {
+                canvas.drawColor(colour);
+            }
+        } else {
+            canvas.drawColor(Color.argb(Math.round(90 * progress), 0, 0, 0));
+        }
+        if (wide() && left() > 0.5f && !covering) {
+            // carry the sheet's colour into the margins beside it
+            backing.setColor(Native.backing(engine));
+            backing.setAlpha(Math.round((host.blurred() ? 217 : 247) * progress));
+            canvas.drawRect(0, 0, left(), height, backing);
+            canvas.drawRect(getWidth() - left(), 0, getWidth(), height, backing);
+        }
         canvas.save();
         canvas.translate(left(), -(1 - progress) * height);
         canvas.scale(s, s);
@@ -391,10 +446,10 @@ final class PanelView extends View implements Painter.Source {
         }
         int action = Native.touch(engine, kind, x, y, e.getEventTime());
         if (action == 81) full = true;
-        if (action != 0 && action != 1 && action != 2 && action != 99) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        if (action != 0 && (action < 10 || action >= 16) && action != 99) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
         if (action != 0) handle(action);
         // an upward swipe carries the sheet with it
-        float pull = Native.get(engine, 4) * s;
+        float pull = Native.get(engine, 8) * s;
         if (kind == 1 && (pull > 0 || progress < 1)) {
             if (animator != null) { animator.removeAllListeners(); animator.cancel(); }
             setProgress(1 - pull / Math.max(1, sheetHeight()));
@@ -410,16 +465,12 @@ final class PanelView extends View implements Painter.Source {
     }
 
     private void handle(int action) {
-        if (action == 1) {
+        if (action >= 10 && action < 16) {
+            int slider = action - 10;
             dragging = true;
             removeCallbacks(longPress);
-            now.brightness = Native.get(engine, 0);
-            if (controls.setBrightness(now.brightness)) closeSoon();
-        } else if (action == 2) {
-            dragging = true;
-            removeCallbacks(longPress);
-            now.volume = Native.get(engine, 1);
-            controls.setVolume(now.volume);
+            now.levels[slider] = Native.get(engine, slider);
+            if (slider == 0 ? controls.setBrightness(now.levels[0]) : controls.setVolume(slider, now.levels[slider])) closeSoon();
         } else if (action >= 100 && action < 120) {
             performClick();
             int tile = action - 100;
@@ -465,8 +516,6 @@ final class PanelView extends View implements Painter.Source {
         } else if (action == 62) {
             getContext().startActivity(new Intent(getContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             closeSoon();
-        } else if (action == 64) {
-            post(host::recents);
         } else if (action == 70 || action == 71) {
             openList(action - 69);
         } else if (action == 72) {
@@ -477,8 +526,10 @@ final class PanelView extends View implements Painter.Source {
         } else if (action == 74) {
             Native.detail(engine, 0, false);
             refresh();
+        } else if (action == 98) {
+            post(host::close);
         } else if (action == 99) {
-            closeSoon();
+            post(host::close);
         }
     }
 

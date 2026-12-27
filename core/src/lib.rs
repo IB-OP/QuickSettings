@@ -12,8 +12,8 @@ pub const CANCEL: i32 = 3;
 
 // actions; PanelView.java uses the same numbers
 pub const NONE: i32 = 0;
-pub const BRIGHTNESS: i32 = 1;
-pub const VOLUME: i32 = 2;
+/// + slider: brightness, media, call, ring, notification, alarm
+pub const SLIDER: i32 = 10;
 pub const PLAY: i32 = 50;
 pub const PREV: i32 = 51;
 pub const NEXT: i32 = 52;
@@ -21,7 +21,6 @@ pub const SETTINGS: i32 = 60;
 pub const POWER: i32 = 61;
 pub const EDIT: i32 = 62;
 pub const CLEAR: i32 = 63;
-pub const RECENTS: i32 = 64;
 pub const OPEN_WIFI: i32 = 70;
 pub const OPEN_BLUETOOTH: i32 = 71;
 pub const DETAIL_TOGGLE: i32 = 72;
@@ -29,9 +28,12 @@ pub const DETAIL_MORE: i32 = 73;
 pub const DETAIL_DONE: i32 = 74;
 /// Handled inside the engine; Android only needs it for a haptic tick.
 pub const EXPANDED: i32 = 80;
-pub const CLOSE: i32 = 99;
 /// The sheet was pulled out to full screen; Android only needs it for a haptic tick.
 pub const EXPANDED_FULL: i32 = 81;
+/// The arrow beside the media slider; also handled inside.
+pub const VOLUMES: i32 = 82;
+pub const DONE: i32 = 98;
+pub const CLOSE: i32 = 99;
 
 // what the main view holds
 pub const ALL: i32 = 0;
@@ -62,20 +64,22 @@ pub const F_LARGE_ICON: i32 = 16;
 pub const F_PROGRESS: i32 = 1 << 16;
 
 // text sources: fixed strings, then the panel's own strings, then row fields
-pub const PANEL_TEXT: i32 = 1000; // time, date, battery, status, wifi name, list title, song, artist, player
+/// time, date, battery, status, wifi name, list title, song, artist, player, "Playing x on", output
+pub const PANEL_TEXT: i32 = 1000;
 pub const ROW_TEXT: i32 = 2000; // + list * 1000 + row * 16 + field: app, time, title, text, button 1..3
 pub const ROW_IMAGE: i32 = 10; // + row * 4 + (app icon, large icon, picture)
 
-/// Order must match Controls.java. 0..4 are wide, then two pages of eight.
-pub const STRINGS: [&str; 28] = [
+/// Order must match Controls.java. Tiles 0..4 are wide, then two pages of eight.
+pub const STRINGS: [&str; 36] = [
     "Internet", "Bluetooth", "Do Not Disturb", "Quick Share",
     "Torch", "Cast", "Alarm", "Airplane", "Rotate", "Screenshot", "Hotspot", "Location",
     "Data", "Saver", "Dark", "Sound", "NFC", "Camera", "Lock", "Data saver",
     "On", "Off", "Clear all", "More settings", "Done", "Notifications", "No new notifications", "Now playing",
+    "Brightness", "Media", "Call", "Ring", "Notification", "Alarm", "Unavailable because ring is muted", "Settings",
 ];
 const WIDE: usize = 4;
 
-pub const ICONS: [&str; 51] = [
+pub const ICONS: [&str; 39] = [
     "M3 9a14 14 0 0 1 18 0M6.5 13a9 9 0 0 1 11 0M10 17a4 4 0 0 1 4 0M12 20h.01",
     "M7 7l10 10-5 4V3l5 4L7 17",
     "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M8 12h8",
@@ -111,22 +115,10 @@ pub const ICONS: [&str; 51] = [
     "M6 15l6-6 6 6", // 32 chevron up
     "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4", // 33 bell
     "M7 5h10v14H7zM3 8v8M21 8v8", // 34 recent apps
-    "M5 5h4v4H5zM15 5h4v4h-4zM5 15h4v4H5zM15 15h4v4h-4z", // 35
-    "M4 6h16v5H4zM4 13h16v5H4zM7 8.5h.01M7 15.5h.01", // 36
-    "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 11v6M12 7h.01", // 37
-    "M12 4h.01M5 8l7 1.5L19 8M12 9.5V14l-4 6M12 14l4 6", // 38
-    "M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8M4 20a8 8 0 0 1 16 0", // 39
-    "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M3 12h18M12 3c-5 5-5 13 0 18c5-5 5-13 0-18", // 40
-    "M12 3l8 3v6c0 5-4 8-8 9c-4-1-8-4-8-9V6z", // 41
-    "M4 11l8-7 8 7v9h-5v-6H9v6H4z", // 42
-    "M10 4a6 6 0 1 0 0 12a6 6 0 0 0 0-12M15 15l5 5", // 43
-    "M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z", // 44
-    "M8 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 12h9M18 12v4", // 45
-    "M7 8V3h10v5M5 8h14v8h-2v5H7v-5H5z", // 46
-    "M5 20V11M12 20V4M19 20v-7", // 47
-    "M9 7l-5 5 5 5M15 7l5 5-5 5", // 48
-    "M19 12H5M11 6l-6 6 6 6", // 49
-    "M7 3h10v18H7zM11 18h2", // 50
+    "M4 15v-3a8 8 0 0 1 16 0v3M4 14h3v6H5l-1-1zM20 14h-3v6h2l1-1z", // 35 headphones
+    "M9 4h6v16H9zM5 8v8M19 8v8M2 10v4M22 10v4", // 36 vibrate
+    "M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A15 15 0 0 1 4 5a1 1 0 0 1 1-1z", // 37 handset
+    "M9 18V5l10-2v13M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0M19 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0", // 38 music
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -134,34 +126,19 @@ pub struct R { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 impl R {
     fn has(&self, x: f32, y: f32) -> bool { x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h }
     fn inset(&self, d: f32) -> R { R { x: self.x + d, y: self.y + d * 0.6, w: self.w - 2.0 * d, h: self.h - 1.2 * d } }
+    fn down(&self, d: f32) -> R { R { y: self.y + d, ..*self } }
 }
 fn r(x: f32, y: f32, w: f32, h: f32) -> R { R { x, y, w, h } }
 
-const BRIGHT: R = R { x: 16.0, y: 80.0, w: 358.0, h: 48.0 };
-const VOL: R = R { x: 16.0, y: 132.0, w: 358.0, h: 44.0 };
-const TILES_Y: f32 = 184.0;
-const SMALL_Y: f32 = TILES_Y + 132.0;
-const BUTTONS_Y: f32 = 468.0;
-const CLEAR_BTN: R = R { x: 16.0, y: BUTTONS_Y, w: 110.0, h: 42.0 };
-const RECENTS_BTN: R = R { x: 176.0, y: BUTTONS_Y, w: 42.0, h: 42.0 };
-const EDIT_BTN: R = R { x: 228.0, y: BUTTONS_Y, w: 42.0, h: 42.0 };
-const SETTINGS_BTN: R = R { x: 280.0, y: BUTTONS_Y, w: 42.0, h: 42.0 };
-const POWER_BTN: R = R { x: 332.0, y: BUTTONS_Y, w: 42.0, h: 42.0 };
-const MEDIA_Y: f32 = 522.0;
 const MEDIA_H: f32 = 116.0;
-const TOGGLE: R = R { x: 310.0, y: 82.0, w: 60.0, h: 34.0 };
-const DETAIL_TOP: f32 = 136.0;
-/// Below the clock. In the main view everything from here down scrolls together.
-const HEADER: f32 = 76.0;
 const GAP: f32 = 8.0;
-
-/// Position of a tile when its page is showing.
-pub fn tile_rect(i: usize) -> R {
-    let col = (358.0 - 24.0) / 4.0;
-    let (c, row, span) = if i < WIDE { ((i % 2) * 2, i / 2, 2) } else { ((i - WIDE) % 4, 2 + ((i - WIDE) % 8) / 4, 1) };
-    r(16.0 + c as f32 * (col + 8.0), TILES_Y + row as f32 * 66.0, col * span as f32 + 8.0 * (span - 1) as f32, 60.0)
-}
-fn page_of(i: usize) -> usize { if i < WIDE { 0 } else { (i - WIDE) / 8 } }
+/// Title and switch above the Wi-Fi or Bluetooth list.
+const DETAIL_HEAD: f32 = 56.0;
+/// "Notifications" and "Clear all" above the cards.
+const NOTES_HEAD: f32 = 38.0;
+const TOGGLE: R = R { x: 310.0, y: 8.0, w: 60.0, h: 34.0 };
+const CLEAR_W: f32 = 92.0;
+const PRESSES: usize = 30;
 
 struct Row { id: i32, flags: i32, open: bool, h: f32, appear: f32, x: f32, gone: f32, fling: f32 }
 impl Row {
@@ -246,10 +223,10 @@ fn luminance(c: u32) -> f32 {
     0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
 }
 
-struct Theme { back: u32, text: u32, dim: u32, off: u32, card: u32, accent: u32, on: u32, chip: u32, chip_fg: u32, mark: u32 }
+struct Theme { back: u32, text: u32, dim: u32, off: u32, track: u32, card: u32, accent: u32, on: u32, chip: u32, chip_fg: u32, mark: u32 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Drag { Undecided, Brightness, Volume, Scroll, Page, Row(i32), Expand, Close }
+enum Drag { Undecided, Slide(usize), Scroll(usize), Page, Row(i32), Expand, Close }
 
 /// Moves `v` a share of the way to `t`; true while it is still on the way.
 fn ease(v: &mut f32, t: f32, dt: f32, speed: f32, slack: f32) -> bool {
@@ -261,8 +238,6 @@ fn ease(v: &mut f32, t: f32, dt: f32, speed: f32, slack: f32) -> bool {
 fn out_cubic(t: f32) -> f32 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) }
 
 pub struct Panel {
-    /// a single floating notification card instead of the whole panel
-    pub popup: bool,
     /// covers the whole screen
     pub full: bool,
     /// landscape: controls on the left, music and notifications on the right
@@ -271,8 +246,11 @@ pub struct Panel {
     /// ALL, NOTIFICATIONS or CONTROLS
     pub view: i32,
     pub mask: u32,
-    pub brightness: f32,
-    pub volume: f32,
+    /// brightness, media, call, ring, notification, alarm; 0..1
+    pub levels: [f32; 6],
+    pub ring_muted: bool,
+    /// the window behind is blurred, so the sheet may be more see-through
+    pub blurred: bool,
     /// position in the song, 0..1
     pub progress: f32,
     pub playing: bool,
@@ -284,57 +262,58 @@ pub struct Panel {
     pub max_height: f32,
     pub page: usize,
     pub detail_on: bool,
+    /// the other volume sliders are showing
+    pub volumes: bool,
     detail: i32,
     list_kind: i32,
     rows: [Vec<Row>; 2],
     loaded: [bool; 2],
-    scroll: f32,
-    /// where the main view was while a list is open
-    saved: f32,
+    /// 0: music and notifications (and, upright, the controls), 1: controls in landscape, 2: the open list
+    scroll: [f32; 3],
+    /// the region a flick is still moving
+    flying: usize,
     /// scroll position being glided to, so that an opened card ends up on screen
     glide: Option<f32>,
     velocity: f32,
     events: Vec<i32>,
     // animation state
     anim: [f32; 20],
-    press: [f32; 28],
+    press: [f32; PRESSES],
     pressed: Option<i32>,
     page_pos: f32,
     detail_t: f32,
+    volumes_t: f32,
     knob: f32,
     play_t: f32,
     media_t: f32,
-    shown: [f32; 2],
+    shown: [f32; 6],
     height: f32,
     since_open: f32,
     ripple: Option<(R, f32, f32, f32, f32)>,
     clearing: f32,
     // gesture
     drag: Drag,
+    slider: Option<usize>,
     start: (f32, f32),
     last: (f32, f32),
     last_ms: i64,
-    grab_scroll: f32,
     long_fired: bool,
     /// how far an upward swipe has carried the sheet, and how fast the finger is going
     pull: f32,
     pull_speed: f32,
     swipe_speed: f32,
-    /// popup joined to the top and sides of the screen, `inset` being the status bar it covers
-    pub attached: bool,
-    pub inset: f32,
 }
 
 impl Default for Panel {
     fn default() -> Panel {
         Panel {
-            popup: false, full: false, wide: false, full_height: 860.0, view: ALL, mask: 0, brightness: 0.5, volume: 0.5, progress: 0.0, playing: false, has_media: false, dark: false,
-            no_internet: false, has_ssid: false, accent: 0, max_height: 760.0, page: 0, detail_on: false,
-            detail: 0, list_kind: 1, rows: [Vec::new(), Vec::new()], loaded: [false; 2], scroll: 0.0, saved: 0.0, glide: None, velocity: 0.0,
-            events: Vec::new(), anim: [0.0; 20], press: [0.0; 28], pressed: None, page_pos: 0.0, detail_t: 0.0,
-            knob: 0.0, play_t: 0.0, media_t: 0.0, shown: [0.5, 0.5], height: 0.0, since_open: 10.0, ripple: None,
-            clearing: -1.0, drag: Drag::Undecided, start: (0.0, 0.0), last: (0.0, 0.0), last_ms: 0,
-            grab_scroll: 0.0, long_fired: false, pull: 0.0, pull_speed: 0.0, swipe_speed: 0.0, attached: false, inset: 0.0,
+            full: false, wide: false, full_height: 860.0, view: ALL, mask: 0, levels: [0.5; 6], ring_muted: false, blurred: false,
+            progress: 0.0, playing: false, has_media: false, dark: false, no_internet: false, has_ssid: false, accent: 0,
+            max_height: 760.0, page: 0, detail_on: false, volumes: false, detail: 0, list_kind: 1, rows: [Vec::new(), Vec::new()],
+            loaded: [false; 2], scroll: [0.0; 3], flying: 0, glide: None, velocity: 0.0, events: Vec::new(), anim: [0.0; 20],
+            press: [0.0; PRESSES], pressed: None, page_pos: 0.0, detail_t: 0.0, volumes_t: 0.0, knob: 0.0, play_t: 0.0, media_t: 0.0,
+            shown: [0.5; 6], height: 0.0, since_open: 10.0, ripple: None, clearing: -1.0, drag: Drag::Undecided, slider: None,
+            start: (0.0, 0.0), last: (0.0, 0.0), last_ms: 0, long_fired: false, pull: 0.0, pull_speed: 0.0, swipe_speed: 0.0,
         }
     }
 }
@@ -345,7 +324,7 @@ impl Panel {
         self.mask = mask;
         if snap {
             for i in 0..20 { self.anim[i] = ((mask >> i) & 1) as f32; }
-            self.shown = [self.brightness, self.volume];
+            self.shown = self.levels;
             self.media_t = self.has_media as i32 as f32;
             self.play_t = self.playing as i32 as f32;
             self.height = self.target_height();
@@ -354,16 +333,15 @@ impl Panel {
 
     /// Starts the entrance animation.
     pub fn opened(&mut self) { self.since_open = 0.0; }
-
     pub fn detail(&self) -> i32 { self.detail }
-
     /// While swiping up to close: how far the sheet should have moved with the finger.
     pub fn pull(&self) -> f32 { self.pull }
+    /// The sheet's colour with nothing showing through.
+    pub fn backing(&self) -> u32 { self.theme().back | 0xff00_0000 }
 
     pub fn set_detail(&mut self, kind: i32) {
         if kind != self.detail {
-            if self.detail == 0 { self.saved = self.scroll; }
-            self.scroll = if kind == 0 { self.saved } else { 0.0 };
+            self.scroll[2] = 0.0;
             self.velocity = 0.0;
             self.glide = None;
             if kind != 0 {
@@ -393,76 +371,109 @@ impl Panel {
         }
     }
 
-    fn live(&self) -> usize { (self.detail != 0) as usize }
+    // ---- where things are
 
-    fn list_top(&self) -> f32 {
-        if self.popup { return 6.0 + if self.attached { self.inset } else { 0.0 }; }
-        if self.detail != 0 { DETAIL_TOP } else { self.rows_start() }
-    }
-    /// Where the notifications begin in the main view, before scrolling.
-    fn rows_start(&self) -> f32 {
-        if self.wide { 12.0 + self.media_t * (MEDIA_H + 10.0) }
-        else if self.view == NOTIFICATIONS { HEADER + 6.0 } else { BUTTONS_Y + 56.0 + self.media_t * (MEDIA_H + 10.0) }
-    }
-    fn has_list(&self) -> bool { self.detail != 0 || self.view != CONTROLS }
-    /// Top edge of the part that scrolls.
-    fn view_top(&self) -> f32 {
-        if self.popup || (self.wide && self.detail == 0) { 0.0 } else if self.detail != 0 { DETAIL_TOP } else { HEADER }
-    }
-    /// How far the main view's controls have moved up.
-    fn lift(&self) -> f32 { if self.wide { 0.0 } else if self.detail == 0 { self.scroll } else { self.saved } }
     pub fn width(&self) -> f32 { if self.wide { 780.0 } else { 390.0 } }
-    /// Left edge of the column the list is in.
-    fn column(&self) -> f32 { if !self.wide { 0.0 } else if self.detail != 0 { 195.0 } else { 390.0 } }
-    /// Top of the music card before scrolling.
-    fn media_top(&self) -> f32 { if self.wide { 12.0 } else { MEDIA_Y } }
-    fn footer(&self) -> f32 { if self.popup { if self.attached { 22.0 } else { 4.0 } } else if self.detail != 0 || self.view == NOTIFICATIONS { 74.0 } else { 26.0 } }
+    /// Bottom of the fixed line with the time.
+    fn top(&self) -> f32 { if self.wide { 46.0 } else { 74.0 } }
+    fn footer(&self) -> f32 { if self.wide { 62.0 } else { 70.0 } }
+    fn bottom(&self) -> f32 { (self.height() - self.footer()).max(self.top()) }
+    /// Height of one slider with its name.
+    fn block(&self) -> f32 { if self.wide { 62.0 } else { 74.0 } }
+    fn thick(&self) -> f32 { if self.wide { 38.0 } else { 46.0 } }
+    fn pitch(&self) -> f32 { if self.wide { 58.0 } else { 66.0 } }
+    fn note(&self) -> f32 { if self.ring_muted { 20.0 } else { 0.0 } }
+    /// Room the four extra volume sliders take.
+    fn extra(&self) -> f32 { 4.0 * self.block() + self.note() }
 
-    fn content(&self) -> f32 {
-        if !self.has_list() { return 0.0; }
-        self.rows[self.live()].iter().map(|w| w.h + GAP).sum()
+    /// The track of a slider, within its column and before scrolling.
+    pub fn track(&self, i: usize) -> R {
+        let mut y = i as f32 * self.block();
+        if i == 5 { y += self.note(); }
+        r(16.0, y + if self.wide { 18.0 } else { 20.0 }, if i == 1 { 308.0 } else { 358.0 }, self.thick())
     }
-    fn settled_content(&self) -> f32 {
-        if !self.has_list() { return 0.0; }
-        let l = self.live();
-        let sum: f32 = self.rows[l].iter().filter(|w| w.gone == 0.0).map(|w| w.full_height() + GAP).sum();
-        // room for the "nothing new" note
-        if self.rows[l].is_empty() { 44.0 } else { sum }
+    fn arrow(&self) -> R { let t = self.track(1); r(332.0, t.y, 42.0, t.h) }
+    fn tiles_top(&self, open: f32) -> f32 { 2.0 * self.block() + open * self.extra() + 8.0 }
+    fn controls_height(&self, open: f32) -> f32 {
+        if self.view == NOTIFICATIONS { 0.0 } else { self.tiles_top(open) + 4.0 * self.pitch() + 22.0 }
+    }
+    /// A tile within its column, before scrolling.
+    pub fn tile(&self, i: usize) -> R {
+        let col = (358.0 - 24.0) / 4.0;
+        let (c, row, span) = if i < WIDE { ((i % 2) * 2, i / 2, 2) } else { ((i - WIDE) % 4, 2 + ((i - WIDE) % 8) / 4, 1) };
+        r(16.0 + c as f32 * (col + 8.0), self.tiles_top(self.volumes_t) + row as f32 * self.pitch(),
+            col * span as f32 + 8.0 * (span - 1) as f32, self.pitch() - 6.0)
+    }
+
+    /// The scrolling area a point across the sheet belongs to.
+    fn region(&self, x: f32) -> usize {
+        if self.detail != 0 { 2 } else if self.wide && x < 390.0 { 1 } else { 0 }
+    }
+    fn left(&self, region: usize) -> f32 {
+        match region { 0 if self.wide => 390.0, 2 if self.wide => 195.0, _ => 0.0 }
+    }
+    fn has_controls(&self, region: usize) -> bool {
+        self.view != NOTIFICATIONS && region == if self.wide { 1 } else { 0 }
+    }
+    fn media_top(&self, open: f32) -> f32 { if self.wide { 0.0 } else { self.controls_height(open) } }
+    fn rows_top(&self) -> f32 { self.media_top(self.volumes_t) + self.media_t * (MEDIA_H + 10.0) + NOTES_HEAD }
+    fn list(&self) -> usize { (self.detail != 0) as usize }
+    /// Screen position of the first row of the list that is showing.
+    fn list_start(&self) -> f32 {
+        if self.detail != 0 { self.top() + DETAIL_HEAD - self.scroll[2] } else { self.top() + self.rows_top() - self.scroll[0] }
+    }
+    fn rows_height(&self, list: usize) -> f32 { self.rows[list].iter().map(|w| w.h + GAP).sum() }
+    /// How tall a region's contents are now, or once everything has settled.
+    fn content(&self, region: usize, settled: bool) -> f32 {
+        let open = if settled { self.volumes as i32 as f32 } else { self.volumes_t };
+        let rows = |list: usize| if !settled { self.rows_height(list) } else {
+            self.rows[list].iter().filter(|w| w.gone == 0.0).map(|w| w.full_height() + GAP).sum()
+        };
+        match region {
+            1 => self.controls_height(open),
+            2 => DETAIL_HEAD + rows(1).max(60.0),
+            _ => {
+                let media = if settled { self.has_media as i32 as f32 } else { self.media_t } * (MEDIA_H + 10.0);
+                let notes = if self.view == CONTROLS { 0.0 } else { NOTES_HEAD + rows(0).max(40.0) };
+                self.media_top(open) + media + notes
+            }
+        }
     }
     /// The sheet never grows past max_height, so part of the screen stays free.
     fn target_height(&self) -> f32 {
-        if (self.full || self.wide) && !self.popup { return self.full_height; }
-        if self.popup && self.attached {
-            // tall enough to cover the system's own banner underneath
-            return (self.list_top() + self.settled_content() + self.footer()).max(self.inset + 168.0);
-        }
-        (self.list_top() + self.settled_content() + self.footer()).min(self.max_height)
+        if self.full || self.wide { return self.full_height; }
+        let region = if self.detail != 0 { 2 } else { 0 };
+        (self.top() + self.content(region, true) + self.footer()).min(self.max_height)
     }
     pub fn height(&self) -> f32 { if self.height > 0.0 { self.height } else { self.target_height() } }
-
-    fn list_bottom(&self) -> f32 { (self.height() - self.footer()).max(self.view_top()) }
-    fn max_scroll(&self) -> f32 { (self.list_top() + self.content() - self.list_bottom()).max(0.0) }
+    fn max_scroll(&self, region: usize) -> f32 { (self.content(region, false) - (self.bottom() - self.top())).max(0.0) }
 
     /// Rows of the list on screen as (index, rectangle).
     pub fn visible_rows(&self) -> Vec<(usize, R)> {
-        if !self.has_list() { return Vec::new(); }
-        let (top, bottom) = (self.view_top(), self.list_bottom());
-        let mut y = self.list_top() - self.scroll;
+        if self.detail == 0 && self.view == CONTROLS { return Vec::new(); }
+        let (top, bottom) = (self.top(), self.bottom());
+        let x = self.left(if self.detail != 0 { 2 } else { 0 }) + 16.0;
+        let mut y = self.list_start();
         let mut out = Vec::new();
-        for (i, w) in self.rows[self.live()].iter().enumerate() {
-            if y + w.h > top && y < bottom { out.push((i, r(16.0 + self.column() + w.x, y, 358.0, w.h))); }
+        for (i, w) in self.rows[self.list()].iter().enumerate() {
+            if y + w.h > top && y < bottom { out.push((i, r(x + w.x, y, 358.0, w.h))); }
             y += w.h + GAP;
         }
         out
     }
-
     fn row_at(&self, x: f32, y: f32) -> Option<(usize, R)> {
-        if y < self.view_top() || y > self.list_bottom() { return None; }
+        if y < self.top() || y > self.bottom() { return None; }
         self.visible_rows().into_iter().find(|(_, q)| q.has(x, y))
     }
 
-    fn done_btn(&self) -> R { r(284.0, self.height() - 64.0, 90.0, 42.0) }
-    fn more_btn(&self) -> R { r(16.0, self.height() - 64.0, 140.0, 42.0) }
+    // fixed buttons
+    fn output_btn(&self) -> R { let s = if self.wide { 38.0 } else { 48.0 }; r(self.width() - 16.0 - s, if self.wide { 5.0 } else { 14.0 }, s, s) }
+    fn foot(&self, x: f32, w: f32) -> R { r(x, self.height() - self.footer() + 6.0, w, 42.0) }
+    fn settings_btn(&self) -> R { self.foot(16.0, 104.0) }
+    fn edit_btn(&self) -> R { self.foot(132.0, 42.0) }
+    fn power_btn(&self) -> R { self.foot(182.0, 42.0) }
+    fn more_btn(&self) -> R { self.foot(16.0, 140.0) }
+    fn done_btn(&self) -> R { self.foot(self.width() - 106.0, 90.0) }
 
     /// The next thing Android has to do now that an animation has finished, or NONE.
     pub fn next_event(&mut self) -> i32 { if self.events.is_empty() { NONE } else { self.events.remove(0) } }
@@ -474,19 +485,19 @@ impl Panel {
             let t = ((self.mask >> i) & 1) as f32;
             moving |= ease(&mut self.anim[i], t, dt, 14.0, 0.005);
         }
-        for i in 0..self.press.len() {
-            let t = if self.pressed.and_then(press_slot) == Some(i) { 1.0 } else { 0.0 };
-            moving |= ease(&mut self.press[i], t, dt, 22.0, 0.01);
+        let held = if self.pressed == Some(OPEN_BLUETOOTH) && self.start.1 < self.top() { Some(28) } else { self.pressed.and_then(press_slot) };
+        for i in 0..PRESSES {
+            moving |= ease(&mut self.press[i], if held == Some(i) { 1.0 } else { 0.0 }, dt, 22.0, 0.01);
         }
         if self.drag != Drag::Page { moving |= ease(&mut self.page_pos, self.page as f32, dt, 13.0, 0.002); }
         moving |= ease(&mut self.detail_t, (self.detail != 0) as i32 as f32, dt, 13.0, 0.004);
+        moving |= ease(&mut self.volumes_t, self.volumes as i32 as f32, dt, 14.0, 0.004);
         moving |= ease(&mut self.knob, self.detail_on as i32 as f32, dt, 18.0, 0.005);
         moving |= ease(&mut self.play_t, self.playing as i32 as f32, dt, 14.0, 0.005);
         moving |= ease(&mut self.media_t, self.has_media as i32 as f32, dt, 12.0, 0.004);
-        let want = [self.brightness, self.volume];
-        for k in 0..2 {
-            let dragging = self.drag == if k == 0 { Drag::Brightness } else { Drag::Volume };
-            moving |= ease(&mut self.shown[k], want[k], dt, if dragging { 60.0 } else { 12.0 }, 0.002);
+        for k in 0..6 {
+            let dragging = self.drag == Drag::Slide(k);
+            moving |= ease(&mut self.shown[k], self.levels[k], dt, if dragging { 60.0 } else { 12.0 }, 0.002);
         }
         if self.since_open < 1.0 { self.since_open += dt; moving = true; }
         if let Some(rp) = &mut self.ripple {
@@ -529,33 +540,47 @@ impl Panel {
             }
         }
 
-        if self.drag != Drag::Scroll {
-            let max = self.max_scroll();
-            if self.velocity.abs() > 8.0 {
-                self.scroll += self.velocity * dt;
-                // much more friction once past either end
-                let friction = if self.scroll < 0.0 || self.scroll > max { 22.0 } else { 3.2 };
-                self.velocity *= (-friction * dt).exp();
-                moving = true;
-            } else {
-                self.velocity = 0.0;
-                if self.glide.map_or(false, |g| (g - self.scroll).abs() < 1.0) { self.glide = None; }
-                let inside = self.glide.unwrap_or(self.scroll).clamp(0.0, max);
-                moving |= ease(&mut self.scroll, inside, dt, 14.0, 0.5);
-            }
-        }
-
         let target = self.target_height();
         if self.height <= 0.0 { self.height = target; }
         // while being pulled it follows the finger instead
         if self.drag != Drag::Expand { moving |= ease(&mut self.height, target, dt, 15.0, 0.6); }
+
+        for region in 0..3 {
+            if self.drag == Drag::Scroll(region) { continue; }
+            let max = self.max_scroll(region);
+            if region == self.flying && self.velocity.abs() > 8.0 {
+                self.scroll[region] += self.velocity * dt;
+                // much more friction once past either end
+                let friction = if self.scroll[region] < 0.0 || self.scroll[region] > max { 22.0 } else { 3.2 };
+                self.velocity *= (-friction * dt).exp();
+                moving = true;
+            } else {
+                if region == self.flying { self.velocity = 0.0; }
+                let glide = if region == 0 { self.glide } else { None };
+                if glide.map_or(false, |g| (g - self.scroll[region]).abs() < 1.0) { self.glide = None; }
+                let inside = glide.unwrap_or(self.scroll[region]).clamp(0.0, max);
+                moving |= ease(&mut self.scroll[region], inside, dt, 14.0, 0.5);
+            }
+        }
         moving
     }
 
+    // ---- touches
+
+    /// The slider under a point, if it can be moved.
+    fn slider_at(&self, x: f32, y: f32) -> Option<usize> {
+        if self.detail != 0 || y < self.top() || y > self.bottom() { return None; }
+        let region = self.region(x);
+        if !self.has_controls(region) { return None; }
+        let (cx, cy) = (x - self.left(region), y - self.top() + self.scroll[region]);
+        let count = if self.volumes { 6 } else { 2 };
+        (0..count).find(|&i| self.track(i).has(cx, cy) && !(i == 4 && self.ring_muted))
+    }
+
     fn hit(&self, x: f32, y: f32) -> i32 {
-        if x < 0.0 || x > self.width() || y > self.height() { return if self.popup { NONE } else { CLOSE }; }
+        if x < 0.0 || x > self.width() || y > self.height() { return CLOSE; }
         if let Some((i, q)) = self.row_at(x, y) {
-            let w = &self.rows[self.live()][i];
+            let w = &self.rows[self.list()][i];
             if self.detail == 0 && !w.simple() {
                 if w.expandable() && x > q.x + q.w - 56.0 && y < q.y + 40.0 { return EXPANDED; }
                 let n = w.buttons();
@@ -566,51 +591,52 @@ impl Panel {
             }
             return ROW + i as i32;
         }
-        if self.popup { return NONE; }
-        if self.detail != 0 {
-            let x = x - self.column();
-            if TOGGLE.has(x, y) { return DETAIL_TOGGLE; }
-            if self.more_btn().has(x, y) { return DETAIL_MORE; }
-            if self.done_btn().has(x, y) { return DETAIL_DONE; }
+        if y >= self.bottom() {
+            if self.done_btn().has(x, y) { return if self.detail != 0 { DETAIL_DONE } else { DONE }; }
+            if self.detail != 0 { return if self.more_btn().has(x, y) { DETAIL_MORE } else { NONE }; }
+            if self.settings_btn().has(x, y) { return SETTINGS; }
+            if self.edit_btn().has(x, y) { return EDIT; }
+            if self.power_btn().has(x, y) { return POWER; }
             return NONE;
         }
-        if self.view == NOTIFICATIONS {
-            let clear = r(140.0, self.height() - 64.0, 110.0, 42.0);
-            return if clear.has(x, y) && !self.rows[0].is_empty() { CLEAR } else { NONE };
+        if y < self.top() {
+            return if self.detail == 0 && self.output_btn().has(x, y) { OPEN_BLUETOOTH } else { NONE };
         }
-        // the music card sits above the notifications, in whichever column those are
-        let media_x = x - self.column();
-        let media_y = y + if self.wide { self.scroll } else { self.lift() };
-        if self.has_media && media_x >= 16.0 && media_x <= 374.0 && media_y >= self.media_top() && media_y <= self.media_top() + MEDIA_H
-                && y >= self.view_top() && y <= self.list_bottom() {
-            if media_y > self.media_top() + 50.0 {
-                if media_x >= 314.0 { return PLAY; }
-                if media_x >= 268.0 { return NEXT; }
-                if media_x >= 222.0 { return PREV; }
-            }
-            return NONE;
-        }
-        if x > 390.0 || (!self.wide && (y < HEADER || y > self.list_bottom())) { return NONE; }
-        let y = y + self.lift();
-        for i in 0..20 {
-            let q = tile_rect(i);
-            if (i < WIDE || page_of(i) == self.page) && q.has(x, y) {
-                // Wi-Fi and Bluetooth: the icon toggles, the name opens the list
-                if i < 2 && x > q.x + 62.0 { return if i == 0 { OPEN_WIFI } else { OPEN_BLUETOOTH }; }
-                return TILE + i as i32;
+        let region = self.region(x);
+        let (cx, cy) = (x - self.left(region), y - self.top() + self.scroll[region]);
+        if region == 2 { return if TOGGLE.has(cx, cy) { DETAIL_TOGGLE } else { NONE }; }
+        if self.has_controls(region) {
+            if self.arrow().has(cx, cy) { return VOLUMES; }
+            for i in 0..20 {
+                let q = self.tile(i);
+                if (i < WIDE || (i - WIDE) / 8 == self.page) && q.has(cx, cy) {
+                    // Wi-Fi and Bluetooth: the icon toggles, the name opens the list
+                    if i < 2 && cx > q.x + 62.0 { return if i == 0 { OPEN_WIFI } else { OPEN_BLUETOOTH }; }
+                    return TILE + i as i32;
+                }
             }
         }
-        if self.view == ALL && CLEAR_BTN.has(x, y) && !self.rows[0].is_empty() { return CLEAR; }
-        if RECENTS_BTN.has(x, y) { return RECENTS; }
-        if EDIT_BTN.has(x, y) { return EDIT; }
-        if SETTINGS_BTN.has(x, y) { return SETTINGS; }
-        if POWER_BTN.has(x, y) { return POWER; }
+        if region == 0 {
+            let top = self.media_top(self.volumes_t);
+            if self.has_media && cx >= 16.0 && cx <= 374.0 && cy >= top && cy <= top + MEDIA_H {
+                if cy > top + 50.0 {
+                    if cx >= 314.0 { return PLAY; }
+                    if cx >= 268.0 { return NEXT; }
+                    if cx >= 222.0 { return PREV; }
+                }
+                return NONE;
+            }
+            let head = self.rows_top() - NOTES_HEAD;
+            if self.view != CONTROLS && !self.rows[0].is_empty() && r(374.0 - CLEAR_W, head, CLEAR_W, NOTES_HEAD - 4.0).has(cx, cy) { return CLEAR; }
+        }
         NONE
     }
 
-    fn slide(&mut self, x: f32) -> i32 {
-        let v = ((x - BRIGHT.x) / BRIGHT.w).clamp(0.0, 1.0);
-        if self.drag == Drag::Volume { self.volume = v; VOLUME } else { self.brightness = v; BRIGHTNESS }
+    fn slide(&mut self, i: usize, x: f32) -> i32 {
+        let region = if self.wide { 1 } else { 0 };
+        let t = self.track(i);
+        self.levels[i] = ((x - self.left(region) - t.x) / t.w).clamp(0.0, 1.0);
+        SLIDER + i as i32
     }
 
     /// `ms` is the time of the event, used to work out how fast a list was flicked.
@@ -622,6 +648,7 @@ impl Panel {
                 self.last_ms = ms;
                 self.long_fired = false;
                 self.pressed = None;
+                self.slider = None;
                 self.pull = 0.0;
                 self.pull_speed = 0.0;
                 self.swipe_speed = 0.0;
@@ -631,55 +658,52 @@ impl Panel {
                 self.velocity = 0.0;
                 self.glide = None;
                 if flying { self.long_fired = true; return NONE; }
-                let controls = !self.popup && self.detail == 0 && self.view != NOTIFICATIONS && x <= 390.0 && (self.wide || y >= HEADER);
-                if controls && BRIGHT.has(x, y + self.lift()) { self.drag = Drag::Brightness; return self.slide(x); }
-                if controls && VOL.has(x, y + self.lift()) { self.drag = Drag::Volume; return self.slide(x); }
-                let h = self.hit(x, y);
-                self.pressed = (h != NONE).then_some(h);
+                // a slider waits to see which way the finger goes, so scrolling past does not change it
+                self.slider = self.slider_at(x, y);
+                if self.slider.is_none() {
+                    let h = self.hit(x, y);
+                    self.pressed = (h != NONE).then_some(h);
+                }
                 NONE
             }
             MOVE => {
                 let (dx, dy) = (x - self.start.0, y - self.start.1);
                 if self.drag == Drag::Undecided && dx.abs().max(dy.abs()) > 9.0 {
                     self.pressed = None;
-                    // swiping up from the handle always closes; elsewhere it scrolls first
-                    // in landscape only the notification column scrolls
-                    let inside = self.start.1 >= self.view_top() && self.start.1 <= self.list_bottom()
-                        && (!self.wide || self.detail != 0 || self.start.0 > 390.0);
-                    let lifted = self.start.1 + self.lift();
-                    self.drag = if self.popup {
-                        match self.rows[0].first() {
-                            Some(w) if dx.abs() > dy.abs() => Drag::Row(w.id),
+                    let region = self.region(self.start.0);
+                    let inside = self.start.1 >= self.top() && self.start.1 <= self.bottom();
+                    self.drag = if dx.abs() > dy.abs() {
+                        let cy = self.start.1 - self.top() + self.scroll[region];
+                        let paging = inside && self.has_controls(region) && self.detail == 0
+                            && cy >= self.tile(WIDE).y - 4.0 && cy < self.tile(WIDE).y + 2.0 * self.pitch();
+                        match (self.slider, self.row_at(self.start.0, self.start.1)) {
+                            (Some(i), _) => Drag::Slide(i),
+                            (None, Some((i, _))) if self.detail == 0 => Drag::Row(self.rows[0][i].id),
+                            _ if paging => Drag::Page,
                             _ => Drag::Close,
                         }
-                    } else if dx.abs() > dy.abs() {
-                        match self.row_at(self.start.0, self.start.1) {
-                            Some((i, _)) if self.detail == 0 => Drag::Row(self.rows[0][i].id),
-                            _ if self.detail == 0 && self.view != NOTIFICATIONS && (inside || (self.wide && self.start.0 <= 390.0)) && lifted >= SMALL_Y - 4.0 && lifted < BUTTONS_Y => Drag::Page,
-                            _ => Drag::Close,
-                        }
-                    } else if dy > 0.0 && self.scroll <= 0.5 && !self.full && !self.wide && self.detail == 0 {
+                    } else if dy > 0.0 && self.scroll[region] <= 0.5 && !self.full && !self.wide && self.detail == 0 {
                         // already at the top, so pulling further stretches the sheet
                         Drag::Expand
-                    } else if inside && ((dy < 0.0 && self.scroll < self.max_scroll()) || (dy > 0.0 && self.scroll > 0.0)) {
-                        self.grab_scroll = self.scroll;
-                        Drag::Scroll
+                    } else if inside && ((dy < 0.0 && self.scroll[region] < self.max_scroll(region) - 0.5) || (dy > 0.0 && self.scroll[region] > 0.0)) {
+                        self.flying = region;
+                        Drag::Scroll(region)
                     } else {
                         Drag::Close
                     };
                 }
                 let out = match self.drag {
-                    Drag::Brightness | Drag::Volume => self.slide(x),
+                    Drag::Slide(i) => self.slide(i, x),
                     Drag::Expand => {
                         let base = self.target_height();
                         self.height = (base + (y - self.start.1).max(0.0) * 1.6).min(self.full_height.max(base));
                         NONE
                     }
-                    Drag::Scroll => {
+                    Drag::Scroll(region) => {
                         let step = self.last.1 - y;
-                        let max = self.max_scroll();
-                        let past = self.scroll < 0.0 || self.scroll > max;
-                        self.scroll += step * if past { 0.4 } else { 1.0 };
+                        let max = self.max_scroll(region);
+                        let past = self.scroll[region] < 0.0 || self.scroll[region] > max;
+                        self.scroll[region] += step * if past { 0.4 } else { 1.0 };
                         let dt = (ms - self.last_ms).max(1) as f32 / 1000.0;
                         self.velocity = self.velocity * 0.35 + (step / dt).clamp(-3500.0, 3500.0) * 0.65;
                         NONE
@@ -687,10 +711,9 @@ impl Panel {
                     Drag::Row(id) => {
                         let dt = (ms - self.last_ms).max(1) as f32 / 1000.0;
                         self.swipe_speed = self.swipe_speed * 0.3 + (x - self.last.0) / dt * 0.7;
-                        let popup = self.popup;
                         if let Some(w) = self.rows[0].iter_mut().find(|w| w.id == id) {
                             // one that cannot be cleared only gives a little, then springs back
-                            w.x = if popup || w.flags & F_DISMISSIBLE != 0 { dx } else { dx * 0.15 };
+                            w.x = if w.flags & F_DISMISSIBLE != 0 { dx } else { dx * 0.15 };
                         }
                         NONE
                     }
@@ -700,14 +723,14 @@ impl Panel {
                         self.page_pos = if p < 0.0 { p * 0.25 } else if p > 1.0 { 1.0 + (p - 1.0) * 0.25 } else { p };
                         NONE
                     }
-                    Drag::Close if !self.popup => {
+                    Drag::Close => {
                         // less the slack used to tell a swipe from a tap, so it does not jump
                         self.pull = (-dy - 9.0).max(0.0);
                         let dt = (ms - self.last_ms).max(1) as f32 / 1000.0;
                         self.pull_speed = self.pull_speed * 0.3 + (y - self.last.1) / dt * 0.7;
                         NONE
                     }
-                    _ => NONE,
+                    Drag::Undecided => NONE,
                 };
                 self.last = (x, y);
                 self.last_ms = ms;
@@ -716,6 +739,7 @@ impl Panel {
             UP => {
                 let drag = std::mem::replace(&mut self.drag, Drag::Undecided);
                 let pressed = self.pressed.take();
+                let slider = self.slider.take();
                 let (dx, dy) = (x - self.start.0, y - self.start.1);
                 let pull = std::mem::take(&mut self.pull);
                 // a finger that stopped before lifting was not a flick
@@ -724,9 +748,8 @@ impl Panel {
                     Drag::Expand if dy > 70.0 => { self.full = true; EXPANDED_FULL }
                     Drag::Row(id) => {
                         let flick = ms - self.last_ms <= 100 && self.swipe_speed.abs() > 600.0 && dx.abs() > 30.0 && self.swipe_speed * dx > 0.0;
-                        let popup = self.popup;
                         if let Some(w) = self.rows[0].iter_mut().find(|w| w.id == id) {
-                            if (popup || w.flags & F_DISMISSIBLE != 0) && (dx.abs() > 100.0 || flick) { w.fling = dx.signum(); }
+                            if w.flags & F_DISMISSIBLE != 0 && (dx.abs() > 100.0 || flick) { w.fling = dx.signum(); }
                         }
                         NONE
                     }
@@ -735,26 +758,21 @@ impl Panel {
                         if dx > 40.0 { self.page = 0; }
                         NONE
                     }
-                    Drag::Scroll => {
+                    Drag::Scroll(_) => {
                         if ms - self.last_ms > 100 { self.velocity = 0.0; }
                         NONE
                     }
-                    // a popup is flicked up to hide it, pulled down to open it out
-                    Drag::Close if self.popup && dy < -20.0 => CLOSE,
-                    Drag::Close if self.popup && dy > 24.0 => {
-                        match self.rows[0].first_mut() {
-                            Some(w) if w.expandable() && !w.open => { w.open = true; EXPANDED }
-                            _ => NONE,
-                        }
-                    }
                     // flicked up, or carried far enough and not on its way back down
-                    Drag::Close if !self.popup && pull > 20.0 && dy.abs() > dx.abs()
+                    Drag::Close if pull > 20.0 && dy.abs() > dx.abs()
                         && (speed < -450.0 || (pull > (self.height() * 0.25).min(180.0) && speed < 150.0)) => CLOSE,
-                    Drag::Undecided if !self.long_fired => pressed.map_or(NONE, |p| self.release(p, x, y)),
+                    Drag::Undecided if !self.long_fired => match slider {
+                        Some(i) => self.slide(i, x),
+                        None => pressed.map_or(NONE, |p| self.release(p, x, y)),
+                    },
                     _ => NONE,
                 }
             }
-            _ => { self.drag = Drag::Undecided; self.pressed = None; self.pull = 0.0; NONE }
+            _ => { self.drag = Drag::Undecided; self.pressed = None; self.slider = None; self.pull = 0.0; NONE }
         }
     }
 
@@ -763,31 +781,39 @@ impl Panel {
         // ripple on whatever was touched
         let area = if let Some((_, q)) = self.row_at(x, y) {
             Some((q, 22.0))
+        } else if (TILE..TILE + 20).contains(&hit) || hit == OPEN_WIFI || (hit == OPEN_BLUETOOTH && y >= self.top()) {
+            let region = self.region(x);
+            let i = if hit == OPEN_WIFI { 0 } else if hit == OPEN_BLUETOOTH { 1 } else { (hit - TILE) as usize };
+            let mut q = self.tile(i).down(self.top() - self.scroll[region]);
+            q.x += self.left(region);
+            Some((q, 24.0))
         } else {
-            (0..20).filter(|&i| i < WIDE || page_of(i) == self.page)
-                .map(|i| { let mut q = tile_rect(i); q.y -= self.lift(); q })
-                .find(|q| q.has(x, y) && (self.wide || y >= HEADER)).filter(|_| self.detail == 0 && self.view != NOTIFICATIONS).map(|q| (q, 24.0))
+            None
         };
         if let Some((q, radius)) = area { if hit != EXPANDED { self.ripple = Some((q, x, y, 0.0, radius)); } }
         if hit == EXPANDED {
             if let Some((i, _)) = self.row_at(x, y) {
-                let l = self.live();
+                let l = self.list();
                 self.rows[l][i].open = !self.rows[l][i].open;
-                if self.rows[l][i].open && !self.popup {
-                    // bring the whole card into view, without pushing its top under the clock
-                    let top = self.list_top() + self.rows[l][..i].iter().map(|w| w.h + GAP).sum::<f32>();
+                if self.rows[l][i].open {
+                    // bring the whole card into view, without pushing its top out
+                    let top = self.rows_top() + self.rows[l][..i].iter().map(|w| w.h + GAP).sum::<f32>();
                     let end = top + self.rows[l][i].full_height() + GAP;
-                    let bottom = if self.full || self.wide { self.full_height } else { self.max_height } - self.footer();
-                    let want = (end - bottom).min(top - self.view_top() - 4.0);
-                    if want > self.scroll { self.glide = Some(want); }
+                    let room = if self.full || self.wide { self.full_height } else { self.max_height } - self.footer() - self.top();
+                    let want = (end - room).min(top - 4.0);
+                    if want > self.scroll[0] { self.glide = Some(want); }
                 }
             }
+            return EXPANDED;
+        }
+        if hit == VOLUMES {
+            self.volumes = !self.volumes;
             return EXPANDED;
         }
         if hit == CLEAR {
             // the rows leave first; Android is told once they are gone
             self.clearing = 0.0;
-            self.scroll = 0.0;
+            self.scroll[0] = 0.0;
             return NONE;
         }
         hit
@@ -805,23 +831,29 @@ impl Panel {
         TILE_LONG + tile
     }
 
+    // ---- drawing
+
     fn theme(&self) -> Theme {
-        let a = 0xff00_0000 | if self.accent != 0 { self.accent & 0x00ff_ffff } else if self.dark { 0xcfbdfe } else { 0x5e4b96 };
-        let ink = 0xff1f_1a26;
+        // the blue-grey of Android 17 unless a colour was chosen or taken from the wallpaper
+        let a = 0xff00_0000 | if self.accent != 0 { self.accent & 0x00ff_ffff } else if self.dark { 0xb6c8ec } else { 0x4b6391 };
+        let ink = 0xff17_1c28;
         let on = if luminance(a) > 0.36 { ink } else { 0xffff_ffff };
-        // white and other very pale accents need grey around them to stay visible
         let pale = luminance(a) > 0.8;
-        let (back, text, off, card) = if self.dark {
-            (0xfa14_1119, 0xfff3_eefa, 0x1cff_ffff, 0xff25_202e)
-        } else if pale {
-            (0xfadf_dde3, ink, 0x1700_0000, 0xffef_eef2)
+        let see = if self.blurred { 0xd900_0000 } else { 0xf700_0000 };
+        let tint = |base: u32, t: f32| mix(0xff00_0000 | base, a, if pale { 0.0 } else { t }) & 0x00ff_ffff;
+        let (back, text, off, track, card) = if self.dark {
+            (see | tint(0x131824, 0.07), 0xffee_f1f8, 0xff00_0000 | tint(0x252c3b, 0.08), 0xff00_0000 | tint(0x070a11, 0.04),
+                0xff00_0000 | tint(0x222938, 0.08))
         } else {
-            (0xfaec_e2ee, ink, 0xb4ff_ffff, 0xfffd_f9ff)
+            (see | tint(0xbfc5d2, 0.14), ink, 0xff00_0000 | tint(0xe6e9f1, 0.08), 0xff00_0000 | tint(0xeef0f7, 0.07),
+                0xff00_0000 | tint(0xf1f3f9, 0.05))
         };
-        let chip = if pale { 0xffe4_e1e8 } else { mix(a, 0xffff_ffff, 0.72) };
+        let chip = if pale { 0xffe4_e6ee } else { mix(a, 0xffff_ffff, 0.72) };
         // for thin things drawn straight on a card
         let mark = if pale && !self.dark { ink } else { a };
-        Theme { back, text, dim: alpha(text, 0.68), off, card, accent: a, on, chip, chip_fg: ink, mark }
+        let accent = if pale && !self.dark { 0xff3a_4256 } else { a };
+        let on = if pale && !self.dark { 0xffff_ffff } else { on };
+        Theme { back, text, dim: alpha(text, 0.72), off, track, card, accent, on, chip, chip_fg: ink, mark }
     }
 
     /// Fade and rise for the `k`th group of the entrance animation.
@@ -835,150 +867,213 @@ impl Panel {
     /// The drawing commands for the current moment.
     pub fn frame(&self) -> Vec<i32> {
         let t = self.theme();
-        let mut o = Out { v: Vec::with_capacity(1200), dx: 0.0, dy: 0.0, alpha: 1.0 };
-        let h = self.height();
-        if self.popup {
-            if self.attached {
-                o.rect(r(0.0, 0.0, 390.0, h), [0.0, 0.0, 32.0, 32.0], t.back | 0xff00_0000);
-                o.round(r(175.0, h - 13.0, 40.0, 5.0), 2.5, alpha(t.text, 0.55));
-            }
-            if let Some(w) = self.rows[0].first() {
-                let q = r(16.0 + w.x, self.list_top(), 358.0, w.h);
-                o.alpha = 1.0 - (w.x.abs() / 420.0).min(1.0) * 0.7;
-                for k in 1..if self.attached { 1 } else { 4 } {
-                    let g = k as f32 * 2.0;
-                    o.round(r(q.x - g, q.y - g + 3.0, q.w + 2.0 * g, q.h + 2.0 * g), 22.0 + g, 0x1400_0000);
-                }
-                self.draw_row(&mut o, &t, 0, 0, w, q);
-            }
-            return o.v;
-        }
+        let mut o = Out { v: Vec::with_capacity(1600), dx: 0.0, dy: 0.0, alpha: 1.0 };
+        let (w, h) = (self.width(), self.height());
         // corners square off as the sheet reaches the bottom of the screen
-        let radius = if self.full { (self.full_height - h).clamp(0.0, 32.0) } else { 32.0 };
-        o.rect(r(0.0, 0.0, self.width(), h), [0.0, 0.0, radius, radius], t.back);
-        o.clip(r(0.0, 0.0, self.width(), h), 0.0);
+        let radius = if self.full || self.wide { (self.full_height - h).clamp(0.0, 32.0) } else { 32.0 };
+        o.rect(r(0.0, 0.0, w, h), [0.0, 0.0, radius, radius], t.back);
+        o.clip(r(0.0, 0.0, w, h), 0.0);
 
         self.enter(&mut o, 0);
-        o.text(PANEL_TEXT, 22.0, 46.0, 34.0, t.text, false, 180.0, 0, 1);
-        o.text(PANEL_TEXT + 1, 23.0, 67.0, 13.0, t.dim, true, 180.0, 0, 1);
-        o.text(PANEL_TEXT + 2, 368.0, 42.0, 14.0, t.text, true, 100.0, 2, 1);
-        o.text(PANEL_TEXT + 3, 368.0, 67.0, 12.0, t.dim, false, 150.0, 2, 1);
+        self.draw_header(&mut o, &t);
 
+        let (top, bottom) = (self.top(), self.bottom());
+        o.clip(r(0.0, top, w, bottom - top), 0.0);
         let d = self.detail_t;
         if d < 0.996 { self.draw_main(&mut o, &t, 1.0 - d, -70.0 * d); }
         if d > 0.004 { self.draw_detail(&mut o, &t, d, 70.0 * (1.0 - d)); }
+        o.restore();
+
+        self.enter(&mut o, 4);
+        o.dy = 0.0;
+        self.draw_footer(&mut o, &t);
 
         o.alpha = 1.0; o.dx = 0.0; o.dy = 0.0;
         if let Some((q, x, y, age, radius)) = self.ripple {
             let k = age / 0.45;
             let size = 20.0 + out_cubic(k) * q.w.max(q.h) * 1.4;
+            o.clip(r(0.0, top, w, bottom - top), 0.0);
             o.clip(q, radius);
             o.round(r(x - size / 2.0, y - size / 2.0, size, size), size / 2.0, alpha(t.text, 0.16 * (1.0 - k)));
             o.restore();
+            o.restore();
         }
-        o.round(r(self.width() / 2.0 - 20.0, h - 13.0, 40.0, 5.0), 2.5, alpha(t.text, 0.55));
+        o.round(r(w / 2.0 - 36.0, h - 11.0, 72.0, 4.0), 2.0, alpha(t.text, 0.55));
         o.restore();
         o.v
     }
 
-    fn draw_main(&self, o: &mut Out, t: &Theme, fade: f32, shift: f32) {
-        o.clip(r(0.0, HEADER, self.width(), self.height() - HEADER - 20.0), 0.0);
-        let lift = self.lift();
-        let section = |o: &mut Out, k: usize| { self.enter(o, k); o.alpha *= fade; o.dx += shift; o.dy -= lift; };
-
-        if self.view == NOTIFICATIONS {
-            section(o, 1);
-            o.dy += lift;
-            self.draw_rows(o, t, 0);
-            if !self.rows[0].is_empty() {
-                let q = r(140.0, self.height() - 64.0, 110.0, 42.0);
-                o.round(q.inset(self.press[20] * 3.0), 21.0, t.off);
-                o.text(22, 195.0, q.y + 26.0, 13.0, t.text, true, 90.0, 1, 1);
+    fn draw_header(&self, o: &mut Out, t: &Theme) {
+        let b = self.output_btn();
+        let right = b.x - 14.0;
+        if self.wide {
+            o.text(PANEL_TEXT, 22.0, 32.0, 22.0, t.text, true, 90.0, 0, 1);
+            o.text(PANEL_TEXT + 1, 108.0, 31.0, 13.0, t.dim, true, 140.0, 0, 1);
+            if self.has_media {
+                o.text(PANEL_TEXT + 9, 406.0, 31.0, 13.0, t.dim, false, 200.0, 0, 1);
             }
-            o.restore();
-            return;
+            o.text(PANEL_TEXT + 3, 360.0, 31.0, 12.0, t.dim, false, 140.0, 2, 1);
+            o.text(PANEL_TEXT + 2, right, 31.0, 13.0, t.text, true, 60.0, 2, 1);
+        } else {
+            if self.has_media {
+                o.text(PANEL_TEXT + 9, 18.0, 33.0, 12.0, t.dim, false, 200.0, 0, 1);
+                o.text(PANEL_TEXT + 10, 18.0, 56.0, 18.0, t.text, true, 200.0, 0, 1);
+            } else {
+                o.text(PANEL_TEXT, 18.0, 46.0, 30.0, t.text, false, 180.0, 0, 1);
+                o.text(PANEL_TEXT + 1, 19.0, 66.0, 12.0, t.dim, true, 180.0, 0, 1);
+            }
+            o.text(PANEL_TEXT + 2, right, 35.0, 13.0, t.text, true, 70.0, 2, 1);
+            o.text(PANEL_TEXT + 3, right, 54.0, 12.0, t.dim, false, 90.0, 2, 1);
         }
-        // split sliders: brightness and volume
-        section(o, 1);
-        for (q, value, icon) in [(BRIGHT, self.shown[0], 20), (VOL, self.shown[1], 21)] {
-            let split = q.x + (q.w * value).clamp(20.0, q.w - 20.0);
-            let (ty, th) = (q.y + 5.0, q.h - 10.0);
-            o.rect(r(q.x, ty, split - q.x - 6.0, th), [14.0, 4.0, 4.0, 14.0], t.accent);
-            o.rect(r(split + 6.0, ty, q.x + q.w - split - 6.0, th), [4.0, 14.0, 14.0, 4.0], t.off);
-            o.round(r(split - 2.0, q.y, 4.0, q.h), 2.0, t.accent);
-            let col = if split > 340.0 { t.on } else { t.text };
-            o.icon(icon, 342.0, q.y + q.h / 2.0 - 10.0, 20.0, col, false);
-        }
+        let q = b.inset(self.press[28] * 3.0);
+        o.round(q, b.h * 0.3, t.chip);
+        o.icon(35, b.x + b.w / 2.0 - 11.0, b.y + b.h / 2.0 - 11.0, 22.0, t.chip_fg, false);
+    }
 
-        for i in 0..WIDE {
-            section(o, 2 + i / 2);
-            self.draw_tile(o, t, i, 0.0);
+    fn draw_footer(&self, o: &mut Out, t: &Theme) {
+        let done = self.done_btn();
+        let label = |o: &mut Out, q: R, s: i32, c: u32| o.text(s, q.x + q.w / 2.0, q.y + 26.0, 14.0, c, true, q.w - 16.0, 1, 1);
+        // outlined pill: a ring with the sheet's colour inside
+        let outlined = |o: &mut Out, q: R| {
+            o.round(q, q.h / 2.0, alpha(t.text, 0.7));
+            o.round(r(q.x + 1.5, q.y + 1.5, q.w - 3.0, q.h - 3.0), q.h / 2.0 - 1.5, t.back | 0xff00_0000);
+        };
+        if self.detail != 0 {
+            let q = self.more_btn().inset(self.press[20] * 3.0);
+            outlined(o, q);
+            label(o, q, 23, t.text);
+        } else {
+            let q = self.settings_btn().inset(self.press[20] * 3.0);
+            outlined(o, q);
+            label(o, q, 35, t.text);
+            for (b, icon, filled, slot) in [(self.edit_btn(), 24, true, 22), (self.power_btn(), 26, false, 23)] {
+                o.round(b.inset(self.press[slot] * 3.0), 21.0, t.off);
+                o.icon(icon, b.x + 11.0, b.y + 11.0, 20.0, t.text, filled);
+            }
         }
+        o.round(done.inset(self.press[21] * 3.0), 21.0, t.accent);
+        label(o, done, 24, t.on);
+    }
+
+    fn draw_slider(&self, o: &mut Out, t: &Theme, i: usize) {
+        let q = self.track(i);
+        let muted = i == 4 && self.ring_muted;
+        let value = if muted { 0.0 } else { self.shown[i] };
+        o.text(28 + i as i32, q.x + 2.0, q.y - 6.0, 13.0, t.text, true, 200.0, 0, 1);
+        // filled part, a thin bar for a handle, then the rest
+        let split = q.x + 4.0 + (q.w - 8.0) * value.clamp(0.0, 1.0);
+        let fill = if muted { alpha(t.accent, 0.35) } else { t.accent };
+        let left = split - q.x - 6.0;
+        if left > 1.0 { o.rect(r(q.x, q.y + 3.0, left, q.h - 6.0), [13.0, 4.0, 4.0, 13.0], fill); }
+        let start = (split + 6.0).max(q.x);
+        o.rect(r(start, q.y + 3.0, q.x + q.w - start, q.h - 6.0), [4.0, 13.0, 13.0, 4.0], t.track);
+        o.round(r(split - 2.0, q.y, 4.0, q.h), 2.0, fill);
+        let icon = match i { 0 => 20, 1 => 38, 2 => 37, 3 => if self.ring_muted { 36 } else { 33 }, 4 => 33, _ => 6 };
+        let at = q.x + q.w - 32.0;
+        let colour = if split > at + 6.0 { t.on } else { t.text };
+        o.icon(icon, at, q.y + q.h / 2.0 - 10.0, 20.0, if muted { alpha(t.text, 0.45) } else { colour }, false);
+        if muted {
+            o.text(34, q.x + 2.0, q.y + q.h + 16.0, 11.0, t.dim, false, 340.0, 0, 1);
+        }
+    }
+
+    fn draw_controls(&self, o: &mut Out, t: &Theme) {
+        self.draw_slider(o, t, 0);
+        self.draw_slider(o, t, 1);
+        let a = self.arrow();
+        o.round(a.inset(self.press[29] * 3.0), 16.0, t.off);
+        o.icon(if self.volumes { 32 } else { 31 }, a.x + a.w / 2.0 - 10.0, a.y + a.h / 2.0 - 10.0, 20.0, t.text, false);
+        if self.volumes_t > 0.01 {
+            let (top, keep) = (self.track(1).y + self.thick() + 4.0, o.alpha);
+            o.clip(r(0.0, top, 390.0, self.volumes_t * self.extra()), 0.0);
+            o.alpha *= self.volumes_t;
+            for i in 2..6 { self.draw_slider(o, t, i); }
+            o.alpha = keep;
+            o.restore();
+        }
+        for i in 0..WIDE { self.draw_tile(o, t, i, 0.0); }
         // the small tiles slide sideways between the two pages
-        section(o, 4);
-        o.clip(r(0.0, SMALL_Y - 6.0, 390.0, 140.0), 0.0);
+        let small = self.tile(WIDE).y;
+        o.clip(r(0.0, small - 6.0, 390.0, 2.0 * self.pitch() + 8.0), 0.0);
         for i in WIDE..20 {
-            let offset = (page_of(i) as f32 - self.page_pos) * 382.0;
+            let offset = (((i - WIDE) / 8) as f32 - self.page_pos) * 382.0;
             if offset.abs() < 382.0 { self.draw_tile(o, t, i, offset); }
         }
         o.restore();
         let p = self.page_pos.clamp(0.0, 1.0);
         for k in 0..2 {
             let here = 1.0 - (p - k as f32).abs();
-            let w = 7.0 + 9.0 * here;
+            let width = 7.0 + 9.0 * here;
             let x = if k == 0 { 181.0 } else { 181.0 + 7.0 + 9.0 * (1.0 - p) + 6.0 };
-            o.round(r(x, BUTTONS_Y - 12.0, w, 7.0), 3.5, mix(t.off, t.text, here));
+            o.round(r(x, small + 2.0 * self.pitch() + 4.0, width, 7.0), 3.5, mix(alpha(t.text, 0.3), t.text, here));
         }
+    }
 
-        section(o, 5);
-        if self.view == ALL && !self.rows[0].is_empty() {
-            let q = CLEAR_BTN.inset(self.press[20] * 3.0);
-            o.round(q, 21.0, t.off);
-            o.text(22, CLEAR_BTN.x + 55.0, BUTTONS_Y + 26.0, 13.0, t.text, true, 90.0, 1, 1);
-        }
-        for (q, icon, filled, slot) in [(EDIT_BTN, 24, true, 21), (SETTINGS_BTN, 25, false, 22), (POWER_BTN, 26, false, 23), (RECENTS_BTN, 34, false, 27)] {
-            let power = icon == 26;
-            o.round(q.inset(self.press[slot] * 3.0), 21.0, if power { t.accent } else { t.off });
-            o.icon(icon, q.x + 11.0, q.y + 11.0, 20.0, if power { t.on } else { t.text }, filled);
-        }
+    fn draw_media(&self, o: &mut Out, t: &Theme, y: f32) {
+        o.alpha *= self.media_t;
+        let card = r(16.0, y, 358.0, MEDIA_H);
+        let (dark, mid) = (mix(t.accent, 0xff00_0000, 0.72), mix(t.accent, 0xff00_0000, 0.35));
+        o.gradient(card, 26.0, dark, mid);
+        // the cover fills the card, darkened so the words stay readable
+        o.image(0, card, 26.0, 1.0);
+        o.round(card, 26.0, 0x8c00_0000);
+        let white = 0xffff_ffff;
+        o.text(PANEL_TEXT + 8, 34.0, y + 24.0, 11.0, 0xccff_ffff, true, 200.0, 0, 1);
+        o.text(PANEL_TEXT + 6, 34.0, y + 56.0, 16.0, white, true, 176.0, 0, 1);
+        o.text(PANEL_TEXT + 7, 34.0, y + 78.0, 12.0, 0xccff_ffff, false, 176.0, 0, 1);
+        o.icon(27, 232.0 - self.press[24] * 3.0, y + 62.0, 20.0, white, true);
+        o.icon(28, 278.0 + self.press[25] * 3.0, y + 62.0, 20.0, white, true);
+        let play = r(314.0, y + 48.0, 48.0, 48.0).inset(self.press[26] * 3.0);
+        o.round(play, 24.0 - 9.0 * self.play_t, mix(t.accent, white, 0.65));
+        let icon = if self.play_t > 0.5 { 30 } else { 29 };
+        o.icon(icon, play.x + play.w / 2.0 - 11.0, play.y + play.h / 2.0 - 11.0, 22.0, t.chip_fg, true);
+        o.round(r(34.0, y + 102.0, 322.0, 3.0), 1.5, 0x55ff_ffff);
+        o.round(r(34.0, y + 102.0, 322.0 * self.progress.clamp(0.0, 1.0), 3.0), 1.5, white);
+    }
 
-        // in landscape what follows lives in the right column, which scrolls on its own
-        let wide = self.wide;
-        if wide { o.restore(); o.clip(r(390.0, 0.0, 390.0, self.height() - 20.0), 0.0); }
+    fn draw_main(&self, o: &mut Out, t: &Theme, fade: f32, shift: f32) {
+        let column = |o: &mut Out, region: usize, k: usize| {
+            self.enter(o, k);
+            o.alpha *= fade;
+            o.dx = shift + self.left(region);
+            o.dy += self.top() - self.scroll[region];
+        };
+        if self.view != NOTIFICATIONS {
+            column(o, if self.wide { 1 } else { 0 }, 1);
+            self.draw_controls(o, t);
+        }
         if self.media_t > 0.01 {
-            section(o, 6);
-            if wide { o.dx += 390.0; o.dy += self.media_top() - MEDIA_Y - self.scroll; }
-            o.alpha *= self.media_t;
-            let card = r(16.0, MEDIA_Y, 358.0, MEDIA_H);
-            let (dark, mid) = (mix(t.accent, 0xff00_0000, 0.72), mix(t.accent, 0xff00_0000, 0.35));
-            o.gradient(card, 26.0, dark, mid);
-            // the cover fills the card, darkened so the words stay readable
-            o.image(0, card, 26.0, 1.0);
-            o.round(card, 26.0, 0x8c00_0000);
-            let white = 0xffff_ffff;
-            o.text(PANEL_TEXT + 8, 34.0, MEDIA_Y + 24.0, 11.0, 0xccff_ffff, true, 200.0, 0, 1);
-            o.text(PANEL_TEXT + 6, 34.0, MEDIA_Y + 56.0, 16.0, white, true, 176.0, 0, 1);
-            o.text(PANEL_TEXT + 7, 34.0, MEDIA_Y + 78.0, 12.0, 0xccff_ffff, false, 176.0, 0, 1);
-            let y = MEDIA_Y + 62.0;
-            o.icon(27, 232.0 - self.press[24] * 3.0, y, 20.0, white, true);
-            o.icon(28, 278.0 + self.press[25] * 3.0, y, 20.0, white, true);
-            let play = r(314.0, MEDIA_Y + 48.0, 48.0, 48.0).inset(self.press[26] * 3.0);
-            o.round(play, 24.0 - 9.0 * self.play_t, mix(t.accent, white, 0.65));
-            let icon = if self.play_t > 0.5 { 30 } else { 29 };
-            o.icon(icon, play.x + play.w / 2.0 - 11.0, play.y + play.h / 2.0 - 11.0, 22.0, t.chip_fg, true);
-            o.round(r(34.0, MEDIA_Y + 102.0, 322.0, 3.0), 1.5, 0x55ff_ffff);
-            o.round(r(34.0, MEDIA_Y + 102.0, 322.0 * self.progress.clamp(0.0, 1.0), 3.0), 1.5, white);
+            column(o, 0, 2);
+            self.draw_media(o, t, self.media_top(self.volumes_t));
         }
+        if self.view != CONTROLS {
+            column(o, 0, 3);
+            let head = self.rows_top() - NOTES_HEAD;
+            o.text(25, 20.0, head + 24.0, 13.0, t.text, true, 200.0, 0, 1);
+            if !self.rows[0].is_empty() {
+                let q = r(374.0 - CLEAR_W, head + 3.0, CLEAR_W, 30.0).inset(self.press[27] * 3.0);
+                o.round(q, 15.0, t.off);
+                o.text(22, 374.0 - CLEAR_W / 2.0, head + 23.0, 12.0, t.text, true, 80.0, 1, 1);
+            } else {
+                o.text(26, 195.0, head + NOTES_HEAD + 22.0, 13.0, t.dim, false, 260.0, 1, 1);
+            }
+            self.draw_rows(o, t, 0, self.rows_top());
+        }
+    }
 
-        section(o, 7);
-        o.dy += lift;
-        if wide { o.dx += 390.0; }
-        if self.view == ALL { self.draw_rows(o, t, 0); }
-        o.restore();
+    fn draw_detail(&self, o: &mut Out, t: &Theme, fade: f32, shift: f32) {
+        o.alpha = fade;
+        o.dx = shift + self.left(2);
+        o.dy = self.top() - self.scroll[2];
+        o.text(PANEL_TEXT + 5, 22.0, 33.0, 22.0, t.text, true, 260.0, 0, 1);
+        let k = self.knob;
+        o.round(TOGGLE, 17.0, mix(t.off, t.accent, k));
+        o.round(r(TOGGLE.x + 4.0 + 26.0 * k, TOGGLE.y + 4.0, 26.0, 26.0), 13.0, mix(t.text, t.on, k));
+        self.draw_rows(o, t, 1, DETAIL_HEAD);
     }
 
     fn draw_tile(&self, o: &mut Out, t: &Theme, i: usize, offset: f32) {
-        let mut base = tile_rect(i);
+        let mut base = self.tile(i);
         base.x += offset;
         let q = base.inset(self.press[i] * 4.0);
         let a = self.anim[i].clamp(0.0, 1.0);
@@ -988,13 +1083,15 @@ impl Panel {
         o.round(q, radius, if full { mix(t.off, t.accent, a) } else { t.off });
         let fg = if full { mix(t.text, t.on, a) } else { t.text };
         if wide {
-            let chip = r(q.x + 10.0, q.y + (q.h - 42.0) / 2.0, 42.0, 42.0);
+            let side = q.h - 16.0;
+            let chip = r(q.x + 8.0, q.y + 8.0, side, side);
             let chip_on = if i == 0 { t.chip } else { t.accent };
             let icon_on = if i == 0 { t.chip_fg } else { t.on };
-            if a > 0.01 { o.round(chip, 21.0 - 8.0 * a, alpha(chip_on, a)); }
+            if a > 0.01 { o.round(chip, side / 2.0 - 8.0 * a, alpha(chip_on, a)); }
             let ic = mix(fg, icon_on, a);
-            o.icon(i, chip.x + 10.0, chip.y + 10.0, 22.0, ic, false);
-            if i == 0 && self.no_internet { o.icon(22, chip.x + 10.0, chip.y + 10.0, 22.0, ic, false); }
+            let (ix, iy) = (chip.x + side / 2.0 - 11.0, chip.y + side / 2.0 - 11.0);
+            o.icon(i, ix, iy, 22.0, ic, false);
+            if i == 0 && self.no_internet { o.icon(22, ix, iy, 22.0, ic, false); }
             let title = if i == 0 && self.has_ssid { PANEL_TEXT + 4 } else { i as i32 };
             let sub = if i == 0 { PANEL_TEXT + 3 } else if (self.mask >> i) & 1 == 1 { 20 } else { 21 };
             let tx = q.x + 62.0;
@@ -1003,44 +1100,21 @@ impl Panel {
             o.text(sub, tx, q.y + q.h / 2.0 + 14.0, 12.0, alpha(fg, 0.8), false, room, 0, 1);
             if i < 2 { o.icon(23, q.x + q.w - 20.0, q.y + q.h / 2.0 - 7.0, 14.0, fg, false); }
         } else {
-            o.icon(i, q.x + q.w / 2.0 - 11.0, q.y + 10.0, 22.0, fg, false);
-            o.text(i as i32, q.x + q.w / 2.0, q.y + q.h - 11.0, 10.0, fg, false, q.w - 8.0, 1, 1);
+            o.icon(i, q.x + q.w / 2.0 - 11.0, q.y + q.h / 2.0 - 20.0, 22.0, fg, false);
+            o.text(i as i32, q.x + q.w / 2.0, q.y + q.h - 10.0, 10.0, fg, false, q.w - 8.0, 1, 1);
         }
     }
 
-    fn draw_detail(&self, o: &mut Out, t: &Theme, fade: f32, shift: f32) {
-        let middle = if self.wide { 195.0 } else { 0.0 };
-        o.alpha = fade; o.dx = shift + middle; o.dy = 0.0;
-        o.text(PANEL_TEXT + 5, 22.0, 106.0, 22.0, t.text, true, 260.0, 0, 1);
-        let k = self.knob;
-        o.round(TOGGLE, 17.0, mix(t.off, t.accent, k));
-        o.round(r(TOGGLE.x + 4.0 + 26.0 * k, TOGGLE.y + 4.0, 26.0, 26.0), 13.0, mix(t.text, t.on, k));
-        self.draw_rows(o, t, 1);
-        let more = self.more_btn();
-        o.round(more.inset(self.press[20] * 3.0), 21.0, t.off);
-        o.text(23, more.x + more.w / 2.0, more.y + 26.0, 13.0, t.text, true, 120.0, 1, 1);
-        let done = self.done_btn();
-        o.round(done.inset(self.press[21] * 3.0), 21.0, t.accent);
-        o.text(24, done.x + done.w / 2.0, done.y + 26.0, 13.0, t.on, true, 70.0, 1, 1);
-    }
-
-    fn draw_rows(&self, o: &mut Out, t: &Theme, list: usize) {
-        let (ax, ay, aa) = (o.dx, o.dy, o.alpha);
-        let live = list == self.live();
-        let first = if list == 1 { DETAIL_TOP } else { self.rows_start() };
-        let top = if list == 1 { DETAIL_TOP } else if self.wide { 0.0 } else { HEADER };
-        let footer = if list == 1 || self.view == NOTIFICATIONS { 74.0 } else { 26.0 };
-        let bottom = (self.height() - footer).max(top);
-        let scrolled = if list == 0 { if !self.wide { self.lift() } else if live { self.scroll } else { self.saved } }
-            else if live { self.scroll } else { 0.0 };
-        o.clip(r(0.0, top, 390.0, bottom - top), 0.0);
-        if self.rows[list].is_empty() && list == 0 {
-            o.text(26, 195.0, first - scrolled + 26.0, 13.0, t.dim, false, 260.0, 1, 1);
-        }
-        let mut y = first - scrolled;
+    /// Cards of one list, `first` being where they start within their column.
+    fn draw_rows(&self, o: &mut Out, t: &Theme, list: usize, first: f32) {
+        let (ay, aa) = (o.dy, o.alpha);
+        let ax = o.dx;
+        let region = if list == 1 { 2 } else { 0 };
+        let (top, bottom) = (self.scroll[region], self.scroll[region] + self.bottom() - self.top());
+        let mut y = first;
         for (i, w) in self.rows[list].iter().enumerate() {
             let next = y + w.h + GAP;
-            if next > top && y < bottom && w.h > 4.0 {
+            if next > top - 30.0 && y < bottom && w.h > 4.0 {
                 let shown = out_cubic(w.appear);
                 o.alpha = aa * shown * (1.0 - (w.x.abs() / 420.0).min(1.0) * 0.7);
                 o.dx = ax + w.x;
@@ -1049,13 +1123,12 @@ impl Panel {
             }
             y = next;
         }
-        o.restore();
         o.dx = ax; o.dy = ay; o.alpha = aa;
     }
 
     fn draw_row(&self, o: &mut Out, t: &Theme, list: usize, i: usize, w: &Row, q: R) {
         let lit = list == 1 && w.flags & F_HIGHLIGHT != 0;
-        let press = if list == self.live() && self.pressed == Some(ROW + i as i32) { 2.0 } else { 0.0 };
+        let press = if list == self.list() && self.pressed == Some(ROW + i as i32) { 2.0 } else { 0.0 };
         let q = q.inset(press);
         let bg = if lit { t.chip } else { t.card };
         let ink = if lit { t.chip_fg } else { t.text };
@@ -1117,14 +1190,15 @@ fn press_slot(hit: i32) -> Option<usize> {
         h if (TILE..TILE + 20).contains(&h) => (h - TILE) as usize,
         OPEN_WIFI => 0,
         OPEN_BLUETOOTH => 1,
-        CLEAR | DETAIL_MORE => 20,
-        EDIT | DETAIL_DONE => 21,
-        SETTINGS => 22,
+        SETTINGS | DETAIL_MORE => 20,
+        DONE | DETAIL_DONE => 21,
+        EDIT => 22,
         POWER => 23,
         PREV => 24,
         NEXT => 25,
         PLAY => 26,
-        RECENTS => 27,
+        CLEAR => 27,
+        VOLUMES => 29,
         _ => return None,
     })
 }

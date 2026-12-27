@@ -38,7 +38,7 @@ fn icons() -> Vec<Option<Path>> {
     }).collect()
 }
 fn sample(src: i32) -> String {
-    let fixed = ["9:41", "Sat, Dec 26", "82%", "Wi-Fi", "Home Network", "Wi-Fi", "Blinding Lights", "The Weeknd", "Spotify"];
+    let fixed = ["9:41", "Sun, Dec 27", "82%", "Wi-Fi", "Home Network", "Wi-Fi", "Blinding Lights", "The Weeknd", "Spotify", "Playing Spotify on", "Phone speaker"];
     if src < 1000 { return STRINGS[src as usize].into(); }
     if src < 2000 { return fixed[(src - 1000) as usize].into(); }
     let k = src - 2000;
@@ -158,40 +158,26 @@ fn main() {
     let font = FontVec::try_from_vec(std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").unwrap()).unwrap();
     let icons = icons();
     let note = F_DISMISSIBLE | F_LARGE_ICON | 2 << 8 | 2 << 5;
-    let mut p = Panel::default();
-    p.dark = true; p.has_media = true; p.playing = true; p.has_ssid = true; p.max_height = 900.0;
-    p.progress = 0.4;
-    p.set_state(0b1_0001_0011, true);
-    p.set_rows(0, &[1, 2, 3], &[note | F_PICTURE, note, F_DISMISSIBLE | 1 << 8 | F_PROGRESS | 62 << 17 | 2 << 5]);
-    settle(&mut p);
-    render(&p, &format!("{dir}/main"), &font, &icons);
-    let top = p.visible_rows()[0].1.y;
-    p.touch(DOWN, 350.0, top + 20.0, 0);
-    p.touch(UP, 350.0, top + 20.0, 20);
-    settle(&mut p);
-    render(&p, &format!("{dir}/open"), &font, &icons);
-    p.detail_on = true;
-    p.set_detail(1);
-    p.set_rows(1, &[1, 2, 3], &[F_SIMPLE | F_HIGHLIGHT, F_SIMPLE, F_SIMPLE]);
-    settle(&mut p);
-    render(&p, &format!("{dir}/wifi"), &font, &icons);
-    for (name, accent) in [("light", 0), ("white", 0xffff_ffffu32), ("whitedark", 0xffff_ffff)] {
-        let mut q = Panel::default();
-        q.dark = name == "whitedark"; q.accent = accent; q.has_media = true; q.has_ssid = true; q.max_height = 900.0;
-        q.set_state(0b1_0001_0011, true);
-        q.set_rows(0, &[1, 2], &[note, F_DISMISSIBLE | 1 << 8 | F_PROGRESS | 62 << 17 | 2 << 5]);
-        settle(&mut q);
-        render(&q, &format!("{dir}/{name}"), &font, &icons);
-    }
-    let mut w = Panel::default();
-    w.dark = true; w.wide = true; w.full_height = 530.0; w.has_media = true; w.has_ssid = true;
-    w.set_state(0b1_0001_0011, true);
-    w.set_rows(0, &[1, 2, 3], &[note, note, note]);
-    settle(&mut w);
-    render(&w, &format!("{dir}/wide"), &font, &icons);
-    let mut pop = Panel::default();
-    pop.popup = true; pop.dark = true;
-    pop.set_rows(0, &[1], &[note]);
-    settle(&mut pop);
-    render(&pop, &format!("{dir}/popup"), &font, &icons);
+    let make = |dark: bool, wide: bool, height: f32| {
+        let mut p = Panel::default();
+        p.dark = dark; p.has_media = true; p.playing = true; p.has_ssid = true; p.max_height = height; p.full_height = height;
+        p.wide = wide; p.progress = 0.4; p.levels = [0.6, 0.45, 0.25, 0.0, 0.0, 0.3]; p.ring_muted = true;
+        p.set_state(0b1_0001_0011, true);
+        p.set_rows(0, &[1, 2, 3], &[note | F_PICTURE, note, F_DISMISSIBLE | 1 << 8 | F_PROGRESS | 62 << 17 | 2 << 5]);
+        settle(&mut p);
+        p
+    };
+    render(&make(true, false, 800.0), &format!("{dir}/dark"), &font, &icons);
+    render(&make(false, false, 800.0), &format!("{dir}/light"), &font, &icons);
+    let mut v = make(false, false, 820.0);
+    v.volumes = true;
+    settle(&mut v);
+    render(&v, &format!("{dir}/volumes"), &font, &icons);
+    render(&make(true, true, 351.0), &format!("{dir}/wide"), &font, &icons);
+    let mut l = make(true, false, 800.0);
+    l.detail_on = true;
+    l.set_detail(1);
+    l.set_rows(1, &[1, 2, 3], &[F_SIMPLE | F_HIGHLIGHT, F_SIMPLE, F_SIMPLE]);
+    settle(&mut l);
+    render(&l, &format!("{dir}/wifi"), &font, &icons);
 }
