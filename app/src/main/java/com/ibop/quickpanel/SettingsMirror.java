@@ -178,7 +178,7 @@ final class SettingsMirror implements SettingsView.Owner {
 
     /** Something on the current page changed. */
     void changed() {
-        if (view != null && !busy) later(200);
+        if (view != null && !busy && !crawling) later(200);
     }
 
     private final Runnable read = this::refresh;
@@ -236,7 +236,7 @@ final class SettingsMirror implements SettingsView.Owner {
     }
 
     private void refresh() {
-        if (view == null || busy) return;
+        if (view == null || busy || crawling) return;
         AccessibilityNodeInfo root = root();
         if (root == null) return;
         // dialogs and anything to type into are left to the real thing
