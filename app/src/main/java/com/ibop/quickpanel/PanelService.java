@@ -11,11 +11,12 @@ import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
 
 /** Keeps an invisible strip over the status bar and pulls the panel down from it. */
-public class PanelService extends AccessibilityService implements PanelView.Host, PopupView.Owner {
+public class PanelService extends AccessibilityService implements PanelView.Host, PopupView.Owner, LockScreen.Actions {
     private WindowManager windows;
     private View trigger;
     private PanelView panel;
     private RecentsView recents;
+    private LockScreen lockScreen;
     private View handle;
     /** The app on screen, for its preview. */
     private String current = "";
@@ -102,17 +103,33 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         if ("handle".equals(key)) addHandle();
     };
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { removePanel(); removePopup(); removeRecents(); }
+        @Override public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_USER_PRESENT.equals(intent.getAction())) {
+                lockScreen.hide();
+            } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                lockScreen.wake();
+            } else {
+                removePanel();
+                removePopup();
+                removeRecents();
+                // ready before the screen comes on again
+                lockScreen.show();
+            }
+        }
     };
 
     @Override protected void onServiceConnected() {
         windows = getSystemService(WindowManager.class);
         tapper = new TileTapper(this);
+        lockScreen = new LockScreen(this, this);
         running = this;
         addTrigger();
         addHandle();
         getSharedPreferences("panel", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settings);
-        registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        screen.addAction(Intent.ACTION_SCREEN_ON);
+        screen.addAction(Intent.ACTION_USER_PRESENT);
+        registerReceiver(screenOff, screen);
     }
 
     private WindowManager.LayoutParams params(int w, int h, int extraFlags) {
@@ -151,13 +168,15 @@ public class PanelService extends AccessibilityService implements PanelView.Host
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (!pulling[0] && dy > 8 * d) {
-                        // on the lock screen, leave the toggles to the system
-                        if (getSystemService(KeyguardManager.class).isKeyguardLocked()) {
+                        boolean locked = getSystemService(KeyguardManager.class).isKeyguardLocked();
+                        // on the lock screen the system's own shade is used only if ours is switched off there
+                        if (locked && !lockPanelOn()) {
                             performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
                             return true;
                         }
                         pulling[0] = true;
-                        show(viewFor(startX[0]));
+                        // nothing private above a locked phone: controls only
+                        show(locked ? 2 : viewFor(startX[0]));
                         travel[0] = panel.sheetHeight();
                     }
                     if (pulling[0] && panel != null) {
@@ -224,6 +243,40 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         boolean left = x < getResources().getDisplayMetrics().widthPixels / 2f;
         boolean notificationsLeft = getSharedPreferences("panel", MODE_PRIVATE).getBoolean("notifications_left", true);
         return left == notificationsLeft ? 1 : 2;
+    }
+
+    // ---- lock screen
+
+    private boolean lockPanelOn() { return getSharedPreferences("panel", MODE_PRIVATE).getBoolean("lock_panel", true); }
+
+    @Override public void lockPanel() {
+        if (!lockPanelOn()) { performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS); return; }
+        show(2);
+        panel.slideTo(1, null);
+    }
+
+    @Override public void askUnlock() {
+        // the same swipe up the system lock screen waits for
+        handler.postDelayed(() -> {
+            android.util.DisplayMetrics d = LockScreen.screen(this);
+            android.graphics.Path swipe = new android.graphics.Path();
+            swipe.moveTo(d.widthPixels / 2f, d.heightPixels * 0.85f);
+            swipe.lineTo(d.widthPixels / 2f, d.heightPixels * 0.2f);
+            dispatchGesture(new android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(swipe, 0, 180)).build(), null, null);
+        }, 80);
+    }
+
+    /** A settings screen was opened from the panel. Behind a lock, it needs the PIN first. */
+    @Override public void opened() {
+        boolean locked = getSystemService(KeyguardManager.class).isKeyguardLocked();
+        close();
+        if (locked) { lockScreen.hide(); handler.postDelayed(this::askUnlock, 350); }
+    }
+
+    static void previewLock() {
+        PanelService s = running;
+        if (s != null) s.handler.post(s.lockScreen::preview);
     }
 
     // ---- recent apps
@@ -316,6 +369,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         removeRecents();
         resetTrigger();
         addHandle();
+        if (lockScreen.showing()) lockScreen.show();
     }
 
     @Override public void power() { removePanel(); performGlobalAction(GLOBAL_ACTION_POWER_DIALOG); }
@@ -329,6 +383,11 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || event.getPackageName() == null) return;
         String app = event.getPackageName().toString();
+        // an alarm, call or camera opening above the lock screen must not be hidden by ours
+        if (lockScreen != null && lockScreen.settled() && !app.equals(getPackageName()) && !app.equals(Recents.launcher(this))
+                && (app.contains("incallui") || app.contains("dialer") || app.contains("clock") || app.contains("alarm") || app.contains("camera"))) {
+            lockScreen.hide();
+        }
         // keyboards, dialogs and the shade are not apps one switches between
         if (app.equals(getPackageName()) || getPackageManager().getLaunchIntentForPackage(app) == null) {
             if (app.equals(Recents.launcher(this))) { current = ""; handler.removeCallbacks(snap); }
@@ -345,6 +404,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         running = null;
         if (tapper != null) tapper.cancel();
         handler.removeCallbacks(snap);
+        if (lockScreen != null) lockScreen.hide();
         removeRecents();
         if (handle != null) { windows.removeView(handle); handle = null; }
         removePopup();

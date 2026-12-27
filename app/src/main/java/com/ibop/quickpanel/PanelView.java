@@ -27,7 +27,11 @@ import java.util.concurrent.Executors;
 
 /** Paints what the engine lays out and passes touches to it. */
 final class PanelView extends View implements Painter.Source {
-    interface Host { void close(); void power(); void screenshot(); void lock(); void recents(); }
+    interface Host {
+        void close(); void power(); void screenshot(); void lock(); void recents();
+        /** Close because another screen has been opened. */
+        default void opened() { close(); }
+    }
 
     /** Everything read from Android in one go, off the main thread. */
     private static final class Snapshot {
@@ -484,5 +488,5 @@ final class PanelView extends View implements Painter.Source {
     @Override public boolean performClick() { super.performClick(); return true; }
 
     /** Removing a view inside its own touch event is unsafe, so post it. */
-    private void closeSoon() { post(host::close); }
+    private void closeSoon() { post(host::opened); }
 }

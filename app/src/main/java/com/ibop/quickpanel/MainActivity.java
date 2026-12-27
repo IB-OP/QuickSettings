@@ -172,6 +172,9 @@ public class MainActivity extends Activity implements PanelView.Host {
         panelStyle();
         if (prefs().getInt("mode", 0) != 2) swipeArea();
 
+        section("LOCK SCREEN");
+        lockOptions();
+
         section("RECENT APPS");
         recentApps();
 
@@ -359,6 +362,86 @@ public class MainActivity extends Activity implements PanelView.Host {
     private void swipeArea() {
         choice("Swipe down area", null, new String[]{"Whole top edge", "Right half only"},
             prefs().getBoolean("right_only", false) ? 1 : 0, i -> prefs().edit().putBoolean("right_only", i == 1).apply());
+    }
+
+    private void toggle(String title, String sub, String key, boolean fallback) {
+        LinearLayout row = row();
+        row.setBackground(shape(card, 22));
+        words(row, title, sub);
+        Switch toggle = new Switch(this);
+        toggle.setChecked(prefs().getBoolean(key, fallback));
+        toggle.setOnCheckedChangeListener((b, on) -> prefs().edit().putBoolean(key, on).apply());
+        row.addView(toggle);
+        add(page, row, -1, -2, 8);
+    }
+
+    private void lockOptions() {
+        toggle("Pixel lock screen", "Shown over your phone's own, which still checks your PIN", "lockscreen", true);
+        toggle("Panel on the lock screen", "Swipe down for controls, without notifications", "lock_panel", true);
+        toggle("Show notification text", "Off shows only which app it is", "lock_text", false);
+        choice("Clock", null, new String[]{"Thin", "Bold"}, prefs().getInt("clock", 0), i -> prefs().edit().putInt("clock", i).apply());
+        choice("Background", null, new String[]{"Dawn", "Red waves", "My photo"}, prefs().getInt("wall", 0), i -> {
+            prefs().edit().putInt("wall", i).apply();
+            if (i == 2) {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 7);
+            }
+        });
+        float[] spot = LockScreen.sensor(this);
+        String found = !LockScreen.hasFingerprint(this) ? "This phone reports no fingerprint reader."
+            : spot != null ? "An icon ring is drawn around your reader."
+            : "No reader found under the screen, so the lock screen just says how to unlock.";
+        choice("Fingerprint reader", found, new String[]{"Detect", "On screen", "Elsewhere"}, prefs().getInt("fp", 0), i -> {
+            prefs().edit().putInt("fp", i).apply();
+            if (i == 1) pickSpot();
+        });
+        choice("Face unlock", "Choose Yes if your phone unlocks with your face and Detect misses it.",
+            new String[]{"Detect", "Yes", "No"}, prefs().getInt("face", 0), i -> prefs().edit().putInt("face", i).apply());
+        step(0, "Try the lock screen", "Swipe up to leave it", false, () -> {
+            if (PanelService.on()) PanelService.previewLock();
+            else Toast.makeText(this, "Turn on the panel first (step 1)", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    /** A blank full screen: the next touch is where the reader is. */
+    private void pickSpot() {
+        previewing = true;
+        page.post(() -> {
+            TextView blank = text("Touch the middle of your fingerprint reader", 16, Color.WHITE, true);
+            blank.setGravity(Gravity.CENTER);
+            blank.setBackgroundColor(Color.BLACK);
+            blank.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                    android.util.DisplayMetrics d = LockScreen.screen(this);
+                    prefs().edit().putFloat("fp_x", e.getRawX() / d.widthPixels).putFloat("fp_y", e.getRawY() / d.heightPixels).apply();
+                    build(false);
+                }
+                return true;
+            });
+            setContentView(blank);
+        });
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != 7 || result != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
+                android.graphics.BitmapFactory.decodeStream(in, null, o);
+            }
+            o.inSampleSize = Math.max(1, Math.max(o.outWidth, o.outHeight) / 2000);
+            o.inJustDecodeBounds = false;
+            android.graphics.Bitmap picture;
+            try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
+                picture = android.graphics.BitmapFactory.decodeStream(in, null, o);
+            }
+            try (java.io.OutputStream out = openFileOutput("lock.jpg", MODE_PRIVATE)) {
+                picture.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out);
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not read that picture", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void recentApps() {
