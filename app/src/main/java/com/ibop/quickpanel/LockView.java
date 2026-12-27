@@ -94,7 +94,8 @@ final class LockView extends View {
         // the clock is a pale wash of the accent
         tint = Color.rgb((Color.red(accent) + 2 * 255) / 3, (Color.green(accent) + 2 * 255) / 3, (Color.blue(accent) + 2 * 255) / 3);
         File file = new File(context.getFilesDir(), "lock.jpg");
-        photo = prefs.getInt("wall", 0) == 2 && file.exists() ? BitmapFactory.decodeFile(file.getPath()) : null;
+        int wall = prefs.getInt("wall", 3);
+        photo = wall == 3 ? Wallpaper.get(context) : wall == 2 && file.exists() ? BitmapFactory.decodeFile(file.getPath()) : null;
         setContentDescription("Lock screen");
     }
 
@@ -243,7 +244,7 @@ final class LockView extends View {
             canvas.drawColor(0x33000000);
             return;
         }
-        boolean red = prefs.getInt("wall", 0) == 1;
+        boolean red = prefs.getInt("wall", 3) == 1;
         paint.setShader(new LinearGradient(0, 0, 0, h,
             red ? new int[]{0xff5c0710, 0xffa3121c, 0xff3d040a} : new int[]{0xffc9677a, 0xff9d8fc0, 0xff4f86b8, 0xff23486e},
             null, Shader.TileMode.CLAMP));

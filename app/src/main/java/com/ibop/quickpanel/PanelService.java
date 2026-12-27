@@ -282,6 +282,44 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         if (locked) { lockScreen.hide(); handler.postDelayed(this::askUnlock, 350); }
     }
 
+    /** A key of the system's PIN pad, found by its name or its id. */
+    private android.view.accessibility.AccessibilityNodeInfo key(String key) {
+        for (android.view.accessibility.AccessibilityWindowInfo window : getWindows()) {
+            android.view.accessibility.AccessibilityNodeInfo root = window.getRoot();
+            if (root == null || root.getPackageName() == null) continue;
+            String app = root.getPackageName().toString();
+            if (!app.contains("systemui") && !app.contains("keyguard") && !app.startsWith("com.coloros.") && !app.startsWith("com.oplus.")) continue;
+            android.view.accessibility.AccessibilityNodeInfo found = key(root, key, 0);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private android.view.accessibility.AccessibilityNodeInfo key(android.view.accessibility.AccessibilityNodeInfo n, String key, int depth) {
+        if (n == null || depth > 30) return null;
+        String id = String.valueOf(n.getViewIdResourceName());
+        String text = String.valueOf(n.getText()).trim(), said = String.valueOf(n.getContentDescription()).trim().toLowerCase(java.util.Locale.ROOT);
+        boolean match = key.equals("enter") ? id.endsWith("key_enter") || said.equals("enter") || said.equals("ok") || said.equals("confirm")
+            : key.equals("delete") ? id.endsWith("delete_button") || said.contains("delete") || said.contains("backspace")
+            : id.endsWith(":id/key" + key) || text.equals(key) || said.equals(key) || said.startsWith(key + ",");
+        if (match) return n;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            android.view.accessibility.AccessibilityNodeInfo found = key(n.getChild(i), key, depth + 1);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    @Override public boolean hasKey(String key) { return key(key) != null; }
+
+    @Override public boolean pressKey(String key) {
+        android.view.accessibility.AccessibilityNodeInfo node = key(key);
+        for (int up = 0; node != null && up < 4; up++, node = node.getParent()) {
+            if (node.isClickable() && node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) return true;
+        }
+        return false;
+    }
+
     static void previewLock() {
         PanelService s = running;
         if (s != null) s.handler.post(s.lockScreen::preview);
@@ -366,6 +404,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
 
     private void openRecents() {
         if (recents != null) return;
+        mirror.hide();
         recents = new RecentsView(this, this::removeRecents);
         windows.addView(recents, params(-1, -1, 0));
     }
@@ -461,7 +500,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
                 String name = (event.getClassName() + " " + event.getText()).toLowerCase(java.util.Locale.ROOT);
                 if (name.contains("shade") || name.contains("quick settings")) mirror.peek(true);
             } else {
-                mirror.screen(app, activity);
+                if (recents == null) mirror.screen(app, activity);
             }
         }
         // an alarm, call or camera opening above the lock screen must not be hidden by ours

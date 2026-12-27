@@ -29,6 +29,9 @@ final class LockScreen implements LockView.Owner {
         void lockPanel();
         /** Brings up the system's PIN pad. */
         void askUnlock();
+        /** Whether the system's pad has this key: a digit, "enter" or "delete". */
+        boolean hasKey(String key);
+        boolean pressKey(String key);
     }
 
     private final Context context;
@@ -38,17 +41,18 @@ final class LockScreen implements LockView.Owner {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<View> added = new ArrayList<>();
     private LockView view;
+    private PinView pin;
     private long shownAt;
     /** Tried out from the app, on a phone that is not locked. */
     private boolean trying;
 
     private final Runnable watch = new Runnable() {
         @Override public void run() {
-            if (view == null) return;
+            if (view == null && pin == null) return;
             boolean awake = context.getSystemService(PowerManager.class).isInteractive();
             // unlocked, or a call has come in: get out of the way at once
             if (awake && ((!trying && !keyguard.isKeyguardLocked()) || inCall())) { hide(); return; }
-            if (awake) view.setUnlocked(keyguard.isDeviceSecure() && !keyguard.isDeviceLocked());
+            if (awake && view != null) view.setUnlocked(keyguard.isDeviceSecure() && !keyguard.isDeviceLocked());
             handler.postDelayed(this, awake ? 150 : 1000);
         }
     };
@@ -66,11 +70,8 @@ final class LockScreen implements LockView.Owner {
 
     static boolean hasFingerprint(Context c) { return c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_FINGERPRINT); }
 
-    static boolean hasFace(Context c) {
-        int choice = prefs(c).getInt("face", 0);
-        if (choice != 0) return choice == 1;
-        return Build.VERSION.SDK_INT >= 29 && c.getPackageManager().hasSystemFeature("android.hardware.biometrics.face");
-    }
+    /** Only when the person says so: phones claim face support they do not have set up. */
+    static boolean hasFace(Context c) { return prefs(c).getBoolean("face_on", false); }
 
     static DisplayMetrics screen(Context c) {
         DisplayMetrics d = new DisplayMetrics();
@@ -104,7 +105,7 @@ final class LockScreen implements LockView.Owner {
         return context.getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL;
     }
 
-    boolean showing() { return view != null; }
+    boolean showing() { return view != null || pin != null; }
 
     /** True once it has been up long enough for other windows to mean something. */
     boolean settled() { return view != null && System.currentTimeMillis() - shownAt > 800; }
@@ -162,6 +163,7 @@ final class LockScreen implements LockView.Owner {
         if (!keyguard.isKeyguardLocked()) hide();
         else if (trying) show();
         else if (view == null) show();
+        else if (pin != null) show();
         else {
             shownAt = System.currentTimeMillis();
             view.wake();
@@ -175,13 +177,36 @@ final class LockScreen implements LockView.Owner {
         for (View v : added) windows.removeView(v);
         added.clear();
         view = null;
+        pin = null;
     }
 
     @Override public void unlock() {
         boolean real = !trying;
         hide();
-        if (real) actions.askUnlock();
+        if (!real) return;
+        boolean ours = keyguard.isDeviceSecure() && keyguard.isDeviceLocked() && prefs(context).getBoolean("our_pin", true);
+        if (!ours) { actions.askUnlock(); return; }
+        // cover the screen first, letting touches through so the swipe reaches the lock underneath
+        DisplayMetrics d = screen(context);
+        PinView pad = pin = new PinView(context, this);
+        shownAt = System.currentTimeMillis();
+        // a sliver stays uncovered, or Android stops reporting the keys underneath
+        add(pad, 0, 0, d.widthPixels - 2, d.heightPixels, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        actions.askUnlock();
+        handler.postDelayed(() -> {
+            if (pin != pad) return;
+            WindowManager.LayoutParams p = (WindowManager.LayoutParams) pad.getLayoutParams();
+            p.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            windows.updateViewLayout(pad, p);
+            // a pattern or password, or keys we cannot find: hand over to the phone's own
+            if (!actions.hasKey("1")) hide();
+        }, 700);
+        handler.post(watch);
     }
+
+    boolean press(String key) { return actions.pressKey(key); }
+
+    boolean stillLocked() { return keyguard.isDeviceLocked(); }
 
     @Override public void panel() { actions.lockPanel(); }
 

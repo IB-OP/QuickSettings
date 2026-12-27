@@ -35,6 +35,7 @@ final class RecentsView extends View {
     private final float d;
     private final boolean offerPreviews;
     private final RectF hint = new RectF();
+    private final Bitmap wallpaper;
     private float scroll, shown, grow;
     private Card dragged, opening;
     private boolean sideways, vertical, closing;
@@ -47,6 +48,7 @@ final class RecentsView extends View {
         this.done = done;
         d = getResources().getDisplayMetrics().density;
         scroller = new OverScroller(context);
+        wallpaper = Wallpaper.get(context);
         offerPreviews = android.os.Build.VERSION.SDK_INT < 30 && Capture.projection == null
             && context.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean("previews", true);
         List<Recents.App> apps = Recents.load(context);
@@ -131,7 +133,17 @@ final class RecentsView extends View {
             moving = true;
         }
 
-        canvas.drawColor(Color.argb(Math.round(225 * shown), 14, 12, 18));
+        // its own background, never whatever app happens to be open
+        paint.setShader(null);
+        paint.setAlpha(Math.round(255 * Math.min(1, shown * 2)));
+        if (wallpaper != null) {
+            canvas.drawBitmap(wallpaper, null, new RectF(0, 0, getWidth(), getHeight()), paint);
+        } else {
+            paint.setShader(new LinearGradient(0, 0, 0, getHeight(), 0xff2b2238, 0xff121016, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
+            paint.setShader(null);
+        }
+        canvas.drawColor(Color.argb(Math.round(110 * shown), 14, 12, 18));
         words.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         words.setTextAlign(Paint.Align.CENTER);
         if (cards.isEmpty()) {

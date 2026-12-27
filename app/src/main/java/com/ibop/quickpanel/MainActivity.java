@@ -384,7 +384,7 @@ public class MainActivity extends Activity implements PanelView.Host {
         toggle("Panel on the lock screen", "Swipe down for controls, without notifications", "lock_panel", true);
         toggle("Show notification text", "Off shows only which app it is", "lock_text", false);
         choice("Clock", null, new String[]{"Thin", "Bold"}, prefs().getInt("clock", 0), i -> prefs().edit().putInt("clock", i).apply());
-        choice("Background", null, new String[]{"Dawn", "Red waves", "My photo"}, prefs().getInt("wall", 0), i -> {
+        choice("Background", null, new String[]{"Dawn", "Red", "Photo", "Wallpaper"}, prefs().getInt("wall", 3), i -> {
             prefs().edit().putInt("wall", i).apply();
             if (i == 2) {
                 startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 7);
@@ -398,8 +398,12 @@ public class MainActivity extends Activity implements PanelView.Host {
             prefs().edit().putInt("fp", i).apply();
             if (i == 1) pickSpot();
         });
-        choice("Face unlock", "Choose Yes if your phone unlocks with your face and Detect misses it.",
-            new String[]{"Detect", "Yes", "No"}, prefs().getInt("face", 0), i -> prefs().edit().putInt("face", i).apply());
+        toggle("Our PIN pad", "Passes each key to your phone's pad, which still checks the PIN", "our_pin", true);
+        toggle("Face unlock", "Only if your phone unlocks with your face", "face_on", false);
+        if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            step(0, "Allow wallpaper", "Android needs storage access to show your wallpaper behind recents and the lock screen", false,
+                () -> requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 3));
+        }
         step(0, "Try the lock screen", "Swipe up to leave it", false, () -> {
             if (PanelService.on()) PanelService.previewLock();
             else Toast.makeText(this, "Turn on the panel first (step 1)", Toast.LENGTH_SHORT).show();
