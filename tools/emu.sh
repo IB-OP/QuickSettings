@@ -1,0 +1,43 @@
+#!/bin/bash
+# Drives the app on an emulator shaped like a 720x1600 phone and keeps screenshots and logs.
+mkdir -p out
+P=com.ibop.quickpanel
+shot() { sleep ${2:-2}; adb exec-out screencap -p > out/$1.png; }
+film() { adb shell screenrecord --time-limit 6 /sdcard/$1.mp4 & sleep 1.5; adb shell input tap $2 $3; wait; adb pull /sdcard/$1.mp4 out/$1.mp4 >/dev/null; }
+adb shell wm size 720x1600; adb shell wm density 320
+adb install -g app/build/outputs/apk/release/*.apk
+adb shell appops set $P WRITE_SETTINGS allow
+adb shell cmd notification allow_dnd $P
+adb shell cmd notification allow_listener $P/$P.MediaListener
+adb shell settings put secure enabled_accessibility_services $P/$P.PanelService
+adb shell settings put secure accessibility_enabled 1
+adb shell input keyevent 82
+adb logcat -c
+adb shell "cmd notification post -S bigtext -t 'Ali' a 'Are you coming tonight? We meet at seven near the park.'"
+adb shell "cmd notification post -t 'Download finished' b 'update.zip'"
+adb shell am start -n $P/.MainActivity; shot 01-app 6
+adb shell input keyevent 3; sleep 3
+adb shell input swipe 360 5 360 900 300; shot 02-panel 3
+adb shell input tap 652 353; shot 03-volumes
+adb shell input tap 652 353; sleep 2
+echo "airplane before $(adb shell settings get global airplane_mode_on)" > out/states.txt
+film 04-airplane 612 723
+echo "airplane after $(adb shell settings get global airplane_mode_on)" >> out/states.txt
+shot 05-after-airplane
+adb shell input tap 612 723; sleep 5
+echo "airplane again $(adb shell settings get global airplane_mode_on)" >> out/states.txt
+shot 06-after-again
+adb shell input swipe 360 1500 360 300 200; shot 07-scrolled-or-closed
+adb shell input keyevent 3; sleep 2
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1
+sleep 6
+shot 08-home-landscape 1
+adb shell input swipe 800 5 800 600 300; shot 09-landscape 3
+adb shell input swipe 300 500 300 200 400; shot 10-landscape-left
+adb shell input swipe 1100 500 1100 200 400; shot 11-landscape-right
+adb shell cmd uimode night yes; shot 12-landscape-dark 5
+adb logcat -d | grep -E -A25 "FATAL EXCEPTION|AndroidRuntime|QuickPanel|ANR in" | head -300 > out/log.txt
+adb shell dumpsys window windows | grep -c "$P" > out/windows.txt
+for v in out/*.mp4; do ffmpeg -v error -i $v -vf "fps=6,scale=180:-1,tile=8x5" -frames:v 1 ${v%.mp4}-frames.png || true; done
+true
