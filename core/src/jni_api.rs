@@ -1,5 +1,5 @@
 use super::{Panel, ICONS, STRINGS};
-use jni::objects::{JClass, JIntArray};
+use jni::objects::{JClass, JFloatArray, JIntArray};
 use jni::sys::{jboolean, jfloat, jint, jintArray, jlong, jobjectArray};
 use jni::JNIEnv;
 
@@ -14,14 +14,6 @@ fn ints(env: &mut JNIEnv, data: &[i32]) -> jintArray {
 #[no_mangle]
 pub extern "system" fn Java_com_ibop_quickpanel_Native_create(_e: JNIEnv, _c: JClass) -> jlong {
     Box::into_raw(Box::new(Panel::default())) as jlong
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_ibop_quickpanel_Native_popup(_e: JNIEnv, _c: JClass, h: jlong, attached: jboolean, inset: jfloat) {
-    let p = unsafe { panel(h) };
-    p.popup = true;
-    p.attached = attached != 0;
-    p.inset = inset;
 }
 
 #[no_mangle]
@@ -44,21 +36,28 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_destroy(_e: JNIEnv, _c: J
     if h != 0 { unsafe { drop(Box::from_raw(h as *mut Panel)) } }
 }
 
-/// flags: 1 playing, 2 media card, 4 dark theme, 8 no internet, 16 Wi-Fi name known
+/// flags: 1 playing, 2 media card, 4 dark theme, 8 no internet, 16 Wi-Fi name known, 32 ring muted, 64 blurred behind
 #[no_mangle]
-pub extern "system" fn Java_com_ibop_quickpanel_Native_state(_e: JNIEnv, _c: JClass, h: jlong, mask: jint, brightness: jfloat, volume: jfloat, progress: jfloat, flags: jint, accent: jint, max_height: jfloat, snap: jboolean) {
+pub extern "system" fn Java_com_ibop_quickpanel_Native_state(env: JNIEnv, _c: JClass, h: jlong, mask: jint, levels: JFloatArray, progress: jfloat, flags: jint, accent: jint, max_height: jfloat, snap: jboolean) {
     let p = unsafe { panel(h) };
-    p.brightness = brightness;
-    p.volume = volume;
+    let mut values = p.levels;
+    if env.get_float_array_region(&levels, 0, &mut values).is_ok() { p.levels = values; }
     p.progress = progress;
     p.playing = flags & 1 != 0;
     p.has_media = flags & 2 != 0;
     p.dark = flags & 4 != 0;
     p.no_internet = flags & 8 != 0;
     p.has_ssid = flags & 16 != 0;
+    p.ring_muted = flags & 32 != 0;
+    p.blurred = flags & 64 != 0;
     p.accent = accent as u32;
     p.max_height = max_height;
     p.set_state(mask as u32, snap != 0);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_ibop_quickpanel_Native_backing(_e: JNIEnv, _c: JClass, h: jlong) -> jint {
+    unsafe { panel(h) }.backing() as jint
 }
 
 #[no_mangle]
@@ -96,15 +95,14 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_event(_e: JNIEnv, _c: JCl
     unsafe { panel(h) }.next_event()
 }
 
-/// which: 0 brightness, 1 volume, 2 sheet height, 3 open list, 4 upward pull
+/// which: 0..5 slider levels, 6 sheet height, 7 open list, 8 upward pull
 #[no_mangle]
 pub extern "system" fn Java_com_ibop_quickpanel_Native_get(_e: JNIEnv, _c: JClass, h: jlong, which: jint) -> jfloat {
     let p = unsafe { panel(h) };
     match which {
-        0 => p.brightness,
-        1 => p.volume,
-        2 => p.height(),
-        3 => p.detail() as f32,
+        0..=5 => p.levels[which as usize],
+        6 => p.height(),
+        7 => p.detail() as f32,
         _ => p.pull(),
     }
 }

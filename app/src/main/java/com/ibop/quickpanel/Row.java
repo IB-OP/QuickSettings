@@ -10,8 +10,6 @@ final class Row {
     final String key;
     String app = "", time = "", title = "", text = "";
     boolean simple, highlight;
-    /** A call or alarm, which should stay on screen. */
-    boolean ringing;
     Bitmap icon, large, picture;
     String[] buttonNames = new String[0];
     Tap[] buttons = new Tap[0];

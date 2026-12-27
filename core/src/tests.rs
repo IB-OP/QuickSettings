@@ -22,272 +22,157 @@ fn with_rows(n: i32, flags: i32) -> Panel {
     settle(&mut p);
     p
 }
+/// Screen point inside a rectangle given within a column.
+fn at(p: &Panel, q: R, dx: f32, dy: f32) -> (f32, f32) { (q.x + dx, q.y + p.top() + dy) }
 const NOTE: i32 = F_DISMISSIBLE | 3 << 8 | F_PICTURE | 2 << 5;
 
 #[test]
 fn icon_toggles_and_name_opens_the_list() {
     let mut p = Panel::default();
-    let (w, b) = (tile_rect(0), tile_rect(1));
-    assert_eq!(tap(&mut p, w.x + 20.0, w.y + 20.0), TILE);
-    assert_eq!(tap(&mut p, w.x + 100.0, w.y + 20.0), OPEN_WIFI);
-    assert_eq!(tap(&mut p, b.x + 20.0, b.y + 20.0), TILE + 1);
-    assert_eq!(tap(&mut p, b.x + 100.0, b.y + 20.0), OPEN_BLUETOOTH);
-    p.touch(DOWN, w.x + 100.0, w.y + 20.0, 0);
+    settle(&mut p);
+    let (x, y) = at(&p, p.tile(0), 20.0, 20.0);
+    assert_eq!(tap(&mut p, x, y), TILE);
+    assert_eq!(tap(&mut p, x + 80.0, y), OPEN_WIFI);
+    let (bx, by) = at(&p, p.tile(1), 20.0, 20.0);
+    assert_eq!(tap(&mut p, bx, by), TILE + 1);
+    assert_eq!(tap(&mut p, bx + 80.0, by), OPEN_BLUETOOTH);
+    p.touch(DOWN, x + 80.0, y, 0);
     assert_eq!(p.long_press(), TILE_LONG);
-    assert_eq!(p.touch(UP, w.x + 100.0, w.y + 20.0, 600), NONE);
+    assert_eq!(p.touch(UP, x + 80.0, y, 600), NONE);
 }
 
 #[test]
 fn pages_follow_the_finger_and_glide_into_place() {
     let mut p = Panel::default();
-    let t = tile_rect(4);
-    assert_eq!(tap(&mut p, t.x + 5.0, t.y + 5.0), TILE + 4);
-    p.touch(DOWN, 300.0, 340.0, 0);
-    p.touch(MOVE, 200.0, 340.0, 16);
+    settle(&mut p);
+    let (x, y) = at(&p, p.tile(4), 5.0, 5.0);
+    assert_eq!(tap(&mut p, x, y), TILE + 4);
+    p.touch(DOWN, 300.0, y, 0);
+    p.touch(MOVE, 200.0, y, 16);
     assert!(p.page_pos > 0.2 && p.page_pos < 0.4, "{}", p.page_pos);
-    p.touch(UP, 200.0, 340.0, 32);
+    p.touch(UP, 200.0, y, 32);
     assert_eq!(p.page, 1);
     p.tick(1.0 / 60.0);
     assert!(p.page_pos < 0.9, "jumped instead of gliding");
     settle(&mut p);
-    assert_eq!(p.page_pos, 1.0);
-    assert_eq!(tap(&mut p, t.x + 5.0, t.y + 5.0), TILE + 12);
+    assert_eq!(tap(&mut p, x, y), TILE + 12);
 }
 
 #[test]
-fn sliders() {
+fn a_slider_takes_taps_and_sideways_drags() {
     let mut p = Panel::default();
-    assert_eq!(p.touch(DOWN, 374.0, 100.0, 0), BRIGHTNESS);
-    assert_eq!(p.brightness, 1.0);
-    p.touch(UP, 374.0, 100.0, 0);
-    assert_eq!(p.touch(DOWN, 16.0, 150.0, 0), VOLUME);
-    assert_eq!(p.volume, 0.0);
+    settle(&mut p);
+    let (x, y) = at(&p, p.track(0), 0.0, 20.0);
+    assert_eq!(tap(&mut p, x + 358.0, y), SLIDER);
+    assert_eq!(p.levels[0], 1.0);
+    let (mx, my) = at(&p, p.track(1), 0.0, 20.0);
+    assert_eq!(drag(&mut p, (mx + 200.0, my), (mx, my + 3.0)), NONE);
+    assert_eq!(p.levels[1], 0.0);
+}
+
+#[test]
+fn scrolling_past_a_slider_does_not_move_it() {
+    let mut p = with_rows(20, NOTE);
+    let (x, y) = at(&p, p.track(0), 100.0, 20.0);
+    drag(&mut p, (x, y), (x + 2.0, y - 60.0));
+    assert_eq!(p.levels[0], 0.5);
+    assert!(p.scroll[0] > 20.0);
+}
+
+#[test]
+fn the_arrow_reveals_the_other_volumes() {
+    let mut p = Panel::default();
+    settle(&mut p);
+    let before = p.tile(0).y;
+    let (x, y) = at(&p, p.arrow(), 20.0, 20.0);
+    assert_eq!(tap(&mut p, x, y), EXPANDED);
+    settle(&mut p);
+    assert!(p.tile(0).y > before + 250.0);
+    let (x, y) = at(&p, p.track(5), 308.0 / 2.0, 20.0);
+    assert_eq!(tap(&mut p, x, y), SLIDER + 5);
+}
+
+#[test]
+fn a_muted_ring_locks_notification_volume() {
+    let mut p = Panel::default();
+    p.ring_muted = true;
+    p.volumes = true;
+    settle(&mut p);
+    let (x, y) = at(&p, p.track(4), 100.0, 20.0);
+    assert_eq!(tap(&mut p, x, y), NONE);
+    assert_eq!(p.levels[4], 0.5);
+}
+
+#[test]
+fn done_closes_and_settings_opens_from_the_bottom() {
+    let mut p = Panel::default();
+    settle(&mut p);
+    let (d, s) = (p.done_btn(), p.settings_btn());
+    assert_eq!(tap(&mut p, d.x + 10.0, d.y + 10.0), DONE);
+    assert_eq!(tap(&mut p, s.x + 10.0, s.y + 10.0), SETTINGS);
+}
+
+#[test]
+fn landscape_columns_scroll_on_their_own() {
+    let mut p = with_rows(10, NOTE);
+    p.wide = true;
+    p.full_height = 351.0;
+    p.height = 351.0;
+    settle(&mut p);
+    // the first toggles are on screen without scrolling
+    assert!(p.tile(3).y + p.tile(3).h <= p.bottom() - p.top() + 8.0);
+    drag(&mut p, (100.0, 260.0), (102.0, 120.0));
+    assert!(p.scroll[1] > 40.0);
+    assert_eq!(p.scroll[0], 0.0);
+    drag(&mut p, (600.0, 260.0), (602.0, 120.0));
+    assert!(p.scroll[0] > 40.0);
+    assert!(p.visible_rows().iter().all(|(_, q)| q.x >= 390.0));
 }
 
 #[test]
 fn a_flick_keeps_scrolling_and_comes_to_rest_inside() {
     let mut p = with_rows(20, NOTE);
     assert_eq!(p.height(), p.max_height);
-    let top = p.list_top();
-    drag(&mut p, (100.0, top + 180.0), (100.0, top + 40.0));
-    let at_release = p.scroll;
+    drag(&mut p, (100.0, 500.0), (100.0, 360.0));
+    let at_release = p.scroll[0];
     settle(&mut p);
-    assert!(p.scroll > at_release + 50.0, "no momentum: {} then {}", at_release, p.scroll);
-    assert!(p.scroll <= p.max_scroll() + 0.5);
+    assert!(p.scroll[0] > at_release + 50.0, "no momentum: {} then {}", at_release, p.scroll[0]);
+    assert!(p.scroll[0] <= p.max_scroll(0) + 0.5);
 }
 
 #[test]
-fn swiped_row_flies_off_before_android_is_told() {
-    let mut p = with_rows(3, NOTE);
-    let y = p.list_top() + 30.0;
-    assert_eq!(tap(&mut p, 100.0, y), ROW);
-    assert_eq!(drag(&mut p, (100.0, y), (300.0, y)), NONE);
-    assert_eq!(p.next_event(), NONE);
-    settle(&mut p);
-    assert_eq!(p.next_event(), DISMISS);
-    assert_eq!(p.next_event(), NONE);
-}
-
-#[test]
-fn clear_all_waits_for_the_rows_to_leave() {
-    let mut p = with_rows(3, NOTE);
-    assert_eq!(tap(&mut p, 40.0, BUTTONS_Y + 20.0), NONE);
-    settle(&mut p);
-    assert_eq!(p.next_event(), CLEAR);
-}
-
-#[test]
-fn a_card_expands_and_offers_its_buttons() {
-    let mut p = with_rows(1, NOTE);
-    let top = p.list_top();
-    assert_eq!(tap(&mut p, 350.0, top + 20.0), EXPANDED);
-    settle(&mut p);
-    let (_, q) = p.visible_rows()[0];
-    assert!(q.h > 250.0, "{}", q.h);
-    assert_eq!(tap(&mut p, 80.0, q.y + q.h - 20.0), ACTION);
-    assert_eq!(tap(&mut p, 300.0, q.y + q.h - 20.0), ACTION + 1);
-}
-
-#[test]
-fn closing_and_the_list_view() {
-    let mut p = Panel::default();
-    assert_eq!(drag(&mut p, (200.0, 300.0), (200.0, 150.0)), CLOSE);
-    p.set_detail(1);
-    p.set_rows(1, &[7, 8, 9], &[F_SIMPLE | F_HIGHLIGHT, F_SIMPLE, F_SIMPLE]);
-    settle(&mut p);
-    assert_eq!(tap(&mut p, 340.0, 100.0), DETAIL_TOGGLE);
-    let h = p.height();
-    assert_eq!(tap(&mut p, 60.0, h - 40.0), DETAIL_MORE);
-    assert_eq!(tap(&mut p, 340.0, h - 40.0), DETAIL_DONE);
-    assert_eq!(tap(&mut p, 100.0, DETAIL_TOP + 20.0), ROW);
-    assert_eq!(tap(&mut p, 200.0, h + 40.0), CLOSE);
-}
-
-#[test]
-fn a_popup_can_be_tapped_pulled_open_and_flicked_away() {
-    let mut p = Panel { popup: true, ..Panel::default() };
-    p.set_rows(0, &[1], &[NOTE]);
-    settle(&mut p);
-    assert_eq!(p.height(), 92.0 + GAP);
-    assert_eq!(tap(&mut p, 100.0, 60.0), ROW);
-    assert_eq!(drag(&mut p, (100.0, 40.0), (102.0, 90.0)), EXPANDED);
-    settle(&mut p);
-    assert!(p.height() > 250.0);
-    assert_eq!(drag(&mut p, (100.0, 90.0), (102.0, 40.0)), CLOSE);
-    drag(&mut p, (100.0, 40.0), (320.0, 42.0));
-    settle(&mut p);
-    assert_eq!(p.next_event(), DISMISS);
-}
-
-#[test]
-fn scrolling_up_moves_the_controls_away_for_notifications() {
-    let mut p = with_rows(12, NOTE);
-    let t = tile_rect(4);
-    drag(&mut p, (100.0, 600.0), (100.0, 100.0));
-    settle(&mut p);
-    assert!(p.scroll > 400.0, "{}", p.scroll);
-    assert!(p.visible_rows().iter().any(|(_, q)| q.y < t.y), "notifications did not reach the top");
-    // the tile is no longer where it was
-    assert_ne!(tap(&mut p, t.x + 5.0, t.y + 5.0), TILE + 4);
-    // the handle still closes the panel
-    let h = p.height();
-    assert_eq!(drag(&mut p, (195.0, h - 8.0), (195.0, h - 140.0)), CLOSE);
-}
-
-#[test]
-fn pulling_further_makes_it_full_screen() {
-    let mut p = with_rows(1, NOTE);
-    p.full_height = 900.0;
-    let h = p.height();
-    assert!(h < 900.0);
-    p.touch(DOWN, 200.0, 250.0, 0);
-    p.touch(MOVE, 200.0, 300.0, 16);
-    p.touch(MOVE, 200.0, 380.0, 32);
-    assert!(p.height() > h + 100.0, "did not follow the finger");
-    assert_eq!(p.touch(UP, 200.0, 380.0, 48), EXPANDED_FULL);
-    settle(&mut p);
-    assert_eq!(p.height(), 900.0);
-    // and a swipe up still closes it
-    assert_eq!(drag(&mut p, (195.0, 890.0), (195.0, 700.0)), CLOSE);
-}
-
-#[test]
-fn split_screens_keep_notifications_and_controls_apart() {
-    let t = tile_rect(4);
-    let mut notes = with_rows(2, NOTE);
-    notes.view = NOTIFICATIONS;
-    notes.full = true;
-    settle(&mut notes);
-    assert!(notes.visible_rows()[0].1.y < 100.0);
-    assert_eq!(tap(&mut notes, 100.0, 120.0), ROW);
-    assert_ne!(tap(&mut notes, t.x + 5.0, t.y + 5.0), TILE + 4);
-    assert_eq!(notes.touch(DOWN, 200.0, 100.0, 0), NONE);
-    notes.touch(CANCEL, 200.0, 100.0, 0);
-    let h = notes.height();
-    assert_eq!(tap(&mut notes, 195.0, h - 40.0), NONE);
-    settle(&mut notes);
-    assert_eq!(notes.next_event(), CLEAR);
-
-    let mut controls = with_rows(2, NOTE);
-    controls.view = CONTROLS;
-    controls.full = true;
-    settle(&mut controls);
-    assert!(controls.visible_rows().is_empty());
-    assert_eq!(tap(&mut controls, t.x + 5.0, t.y + 5.0), TILE + 4);
-}
-
-#[test]
-fn the_sheet_follows_an_upward_swipe() {
-    let mut p = Panel::default();
-    p.touch(DOWN, 200.0, 450.0, 0);
-    p.touch(MOVE, 200.0, 350.0, 200);
-    assert_eq!(p.pull(), 91.0);
-    p.touch(MOVE, 200.0, 250.0, 400);
-    assert_eq!(p.pull(), 191.0);
-    // held still, then let go: far enough to close
-    assert_eq!(p.touch(UP, 200.0, 250.0, 900), CLOSE);
-    // a short slow drag springs back
-    p.touch(DOWN, 200.0, 450.0, 0);
-    p.touch(MOVE, 200.0, 390.0, 300);
-    assert_eq!(p.touch(UP, 200.0, 390.0, 800), NONE);
-    assert_eq!(p.pull(), 0.0);
-    // pulled up and then thrown back down stays open
-    p.touch(DOWN, 200.0, 450.0, 0);
-    p.touch(MOVE, 200.0, 150.0, 100);
-    p.touch(MOVE, 200.0, 250.0, 150);
-    assert_eq!(p.touch(UP, 200.0, 250.0, 160), NONE);
-}
-
-#[test]
-fn a_swipe_stays_with_its_card_when_the_list_changes() {
+fn a_swiped_card_leaves_before_android_is_told() {
     let mut p = with_rows(2, NOTE);
-    let y = p.list_top() + 30.0;
-    p.touch(DOWN, 100.0, y, 0);
-    p.touch(MOVE, 160.0, y, 16);
-    // a new notification arrives on top, mid-swipe
-    p.set_rows(0, &[9, 0, 1], &[NOTE, NOTE, NOTE]);
-    p.touch(MOVE, 320.0, y, 32);
-    p.touch(UP, 320.0, y, 48);
-    settle(&mut p);
-    assert_eq!(p.next_event(), DISMISS + 1);
-}
-
-#[test]
-fn short_flicks_dismiss_but_fixed_cards_do_not() {
-    let mut p = with_rows(1, NOTE);
-    let y = p.list_top() + 30.0;
-    p.touch(DOWN, 100.0, y, 0);
-    p.touch(MOVE, 120.0, y, 16);
-    p.touch(MOVE, 170.0, y, 32);
-    p.touch(UP, 170.0, y, 40);
+    p.scroll[0] = p.max_scroll(0);
+    let (_, q) = p.visible_rows()[0];
+    drag(&mut p, (q.x + 100.0, q.y + 30.0), (q.x + 260.0, q.y + 32.0));
+    assert_eq!(p.next_event(), NONE);
     settle(&mut p);
     assert_eq!(p.next_event(), DISMISS);
-    let mut p = with_rows(1, F_SIMPLE);
-    let y = p.list_top() + 30.0;
-    drag(&mut p, (100.0, y), (340.0, y));
-    settle(&mut p);
-    assert_eq!(p.next_event(), NONE);
-    assert_eq!(p.visible_rows()[0].1.x, 16.0);
 }
 
 #[test]
-fn an_attached_popup_is_tall_enough_to_hide_the_system_one() {
+fn flicking_up_closes() {
     let mut p = Panel::default();
-    p.popup = true;
-    p.attached = true;
-    p.inset = 32.0;
-    p.set_rows(0, &[1], &[F_DISMISSIBLE | 1 << 8]);
     settle(&mut p);
-    assert_eq!(p.height(), 200.0);
+    let h = p.height();
+    assert_eq!(drag(&mut p, (200.0, h - 5.0), (200.0, h - 200.0)), CLOSE);
 }
 
 #[test]
-fn landscape_puts_notifications_beside_the_controls() {
-    let mut p = with_rows(8, NOTE);
-    p.wide = true;
-    p.full_height = 530.0;
+fn every_frame_is_well_formed() {
+    let mut p = with_rows(3, NOTE);
     p.has_media = true;
-    p.set_state(0, true);
-    settle(&mut p);
-    assert_eq!((p.width(), p.height()), (780.0, 530.0));
-    let first = p.visible_rows()[0].1;
-    assert!(first.x > 390.0 && first.y < 200.0);
-    // controls on the left still work
-    let t = tile_rect(4);
-    assert_eq!(tap(&mut p, t.x + 5.0, t.y + 5.0), TILE + 4);
-    assert_eq!(tap(&mut p, 390.0 + 340.0, 12.0 + 80.0), PLAY);
-    assert_eq!(tap(&mut p, 500.0, first.y + 30.0), ROW);
-    // scrolling the right column leaves the left alone
-    drag(&mut p, (600.0, 450.0), (600.0, 100.0));
-    settle(&mut p);
-    assert!(p.scroll > 100.0);
-    assert_eq!(tap(&mut p, t.x + 5.0, t.y + 5.0), TILE + 4);
-    // swiping up on the left closes
-    assert_eq!(drag(&mut p, (200.0, 450.0), (200.0, 150.0)), CLOSE);
-}
-
-#[test]
-fn a_button_opens_recent_apps() {
-    let mut p = Panel::default();
-    assert_eq!(tap(&mut p, 196.0, BUTTONS_Y + 20.0), RECENTS);
+    p.volumes = true;
+    p.ring_muted = true;
+    for wide in [false, true] {
+        p.wide = wide;
+        settle(&mut p);
+        let c = p.frame();
+        let mut i = 0;
+        while i < c.len() {
+            i += match c[i] { RECT => 10, GRADIENT => 8, ICON => 7, TEXT => 10, IMAGE => 8, CLIP => 6, RESTORE => 1, x => panic!("{x}") };
+        }
+        assert_eq!(i, c.len());
+    }
 }

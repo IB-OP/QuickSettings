@@ -6,6 +6,7 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -20,16 +21,23 @@ import java.util.Locale;
  */
 final class TileTapper {
     private final AccessibilityService service;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean busy;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    /** Reading another app's screen is slow, so none of it happens where the panel is drawn. */
+    private final HandlerThread thread = new HandlerThread("tiles");
+    private final Handler handler;
+    private volatile boolean busy;
 
-    TileTapper(AccessibilityService service) { this.service = service; }
+    TileTapper(AccessibilityService service) {
+        this.service = service;
+        thread.start();
+        handler = new Handler(thread.getLooper());
+    }
 
     boolean busy() { return busy; }
 
-    void cancel() { handler.removeCallbacksAndMessages(null); busy = false; }
+    void close() { handler.removeCallbacksAndMessages(null); thread.quitSafely(); busy = false; }
 
-    /** `uncover` removes whatever hides the screen; `done` runs once the shade is closed again. */
+    /** `uncover` removes whatever hides the screen; `done` runs once the shade is closed again. All run on the main thread. */
     void tap(String[] labels, Runnable uncover, Runnable done, Runnable notFound) {
         if (busy) return;
         busy = true;
@@ -46,12 +54,12 @@ final class TileTapper {
                 AccessibilityNodeInfo tile = find(root, labels, 0);
                 if (tile != null) {
                     click(tile);
-                    handler.postDelayed(() -> finish(labels, done), 130);
+                    handler.postDelayed(() -> finish(labels, done), 90);
                     return;
                 }
             }
             // some phones do not report windows that are covered: show the screen and keep looking
-            if (now - started > 700) uncover.run();
+            if (now - started > 700) main.post(uncover);
             // give the shade time to arrive, then try the following pages
             if (now - started > 900 && now - scrolled > 350 && page < 4) {
                 for (AccessibilityNodeInfo root : roots) {
@@ -63,7 +71,7 @@ final class TileTapper {
             }
             if (now - started > 2800) {
                 finish(labels, done);
-                handler.postDelayed(notFound, 250);
+                main.postDelayed(notFound, 500);
                 return;
             }
             look(labels, uncover, done, notFound, started, page, scrolled);
@@ -97,7 +105,7 @@ final class TileTapper {
 
     /** A tall system window is the panel, whatever it is showing: toggles or notifications. */
     private boolean shadeOpen(String[] labels) {
-        int screen = LockScreen.screen(service).heightPixels;
+        int screen = Looks.screen(service).heightPixels;
         Rect bounds = new Rect();
         for (AccessibilityWindowInfo window : service.getWindows()) {
             if (window.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
@@ -106,7 +114,7 @@ final class TileTapper {
             window.getBoundsInScreen(bounds);
             CharSequence title = window.getTitle();
             boolean volume = title != null && title.toString().toLowerCase(Locale.ROOT).contains("volume");
-            if (!volume && bounds.height() > screen / 2 && bounds.width() > LockScreen.screen(service).widthPixels / 2) return true;
+            if (!volume && bounds.height() > screen / 2 && bounds.width() > Looks.screen(service).widthPixels / 2) return true;
         }
         for (AccessibilityNodeInfo root : systemRoots()) {
             if (find(root, labels, 0) != null) return true;
@@ -117,19 +125,19 @@ final class TileTapper {
     /** Looks again, and keeps closing for as long as the panel is still there. */
     private void confirm(String[] labels, Runnable done, int tries) {
         handler.postDelayed(() -> {
-            if (shadeOpen(labels) && tries < 4) {
+            if (shadeOpen(labels) && tries < 6) {
                 collapse();
                 // Back as well, for phones that ignore the rest
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
                 confirm(labels, done, tries + 1);
             } else {
                 busy = false;
-                done.run();
+                main.post(done);
                 // some phones finish opening late, after they were told to close
                 handler.postDelayed(this::collapse, 350);
                 handler.postDelayed(this::collapse, 1100);
             }
-        }, 300);
+        }, tries == 0 ? 140 : 220);
     }
 
     private List<AccessibilityNodeInfo> systemRoots() {

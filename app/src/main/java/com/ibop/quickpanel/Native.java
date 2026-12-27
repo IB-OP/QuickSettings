@@ -6,12 +6,12 @@ final class Native {
     private Native() { }
 
     static native long create();
-    static native void popup(long h, boolean attached, float inset);
     static native void destroy(long h);
     static native void mode(long h, boolean full, int view, float fullHeight, boolean wide);
     static native boolean isFull(long h);
-    static native void state(long h, int mask, float brightness, float volume, float progress, int flags, int accent, float maxHeight, boolean snap);
+    static native void state(long h, int mask, float[] levels, float progress, int flags, int accent, float maxHeight, boolean snap);
     static native void opened(long h);
+    static native int backing(long h);
     static native void detail(long h, int kind, boolean on);
     static native void rows(long h, int list, int[] ids, int[] flags);
     static native int touch(long h, int kind, float x, float y, long ms);

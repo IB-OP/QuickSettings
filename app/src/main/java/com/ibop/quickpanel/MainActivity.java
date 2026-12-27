@@ -22,7 +22,6 @@ import android.view.ViewGroup;
 import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.*;
-import rikka.shizuku.Shizuku;
 
 /** Setup and settings, plus a preview that works before any permission is given. */
 public class MainActivity extends Activity implements PanelView.Host {
@@ -155,7 +154,7 @@ public class MainActivity extends Activity implements PanelView.Host {
             () -> open(Settings.ACTION_MANAGE_WRITE_SETTINGS, true));
         step(3, "Do Not Disturb", "Allow switching it on and off", done[2],
             () -> open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false));
-        step(4, "Notifications and music", "Show them in the panel and as popups", done[3],
+        step(4, "Notifications and music", "Show them in the panel", done[3],
             () -> open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false));
         step(5, "Wi-Fi names and Bluetooth", "Android asks for location to show network names", done[4], () -> {
             java.util.List<String> wanted = new java.util.ArrayList<>();
@@ -172,28 +171,12 @@ public class MainActivity extends Activity implements PanelView.Host {
         panelStyle();
         if (prefs().getInt("mode", 0) != 2) swipeArea();
 
-        section("PHONE SETTINGS");
-        toggle("Material settings", "Your phone's Settings, redrawn in your colours. Tap Original to see theirs", "mirror", true);
-        step(0, "Try it", "Opens your phone's Settings", false, () -> open(Settings.ACTION_SETTINGS, false));
-
         section("LOCK SCREEN");
-        lockOptions();
-
-        section("RECENT APPS");
-        recentApps();
-
-        section("POPUPS AND STATUS BAR");
-        popups();
-        statusBar();
+        toggle("Panel on the lock screen", "Swipe down for controls, without notifications", "lock_panel", true);
 
         section("HELP");
         step(0, "Switch greyed out?", "Open app info, tap the three dots, then Allow restricted settings", false,
             () -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true));
-        step(0, "Shizuku", "Optional. Flips more switches without opening system settings", false, () -> {
-            if (!Shizuku.pingBinder()) Toast.makeText(this, "Start Shizuku first", Toast.LENGTH_LONG).show();
-            else Shizuku.requestPermission(1);
-        });
-
         scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.setBackgroundColor(back);
@@ -379,212 +362,6 @@ public class MainActivity extends Activity implements PanelView.Host {
         add(page, row, -1, -2, 8);
     }
 
-    private void lockOptions() {
-        toggle("Pixel lock screen", "Shown over your phone's own, which still checks your PIN", "lockscreen", true);
-        toggle("Panel on the lock screen", "Swipe down for controls, without notifications", "lock_panel", true);
-        toggle("Show notification text", "Off shows only which app it is", "lock_text", false);
-        choice("Clock", null, new String[]{"Thin", "Bold"}, prefs().getInt("clock", 0), i -> prefs().edit().putInt("clock", i).apply());
-        choice("Background", null, new String[]{"Dawn", "Red", "Photo", "Wallpaper"}, prefs().getInt("wall", 3), i -> {
-            prefs().edit().putInt("wall", i).apply();
-            if (i == 2) {
-                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 7);
-            }
-        });
-        float[] spot = LockScreen.sensor(this);
-        String found = !LockScreen.hasFingerprint(this) ? "This phone reports no fingerprint reader."
-            : spot != null ? "An icon ring is drawn around your reader."
-            : "No reader found under the screen, so the lock screen just says how to unlock.";
-        choice("Fingerprint reader", found, new String[]{"Detect", "On screen", "Elsewhere"}, prefs().getInt("fp", 0), i -> {
-            prefs().edit().putInt("fp", i).apply();
-            if (i == 1) pickSpot();
-        });
-        toggle("Our PIN pad", "Passes each key to your phone's pad, which still checks the PIN", "our_pin", true);
-        toggle("Face unlock", "Only if your phone unlocks with your face", "face_on", false);
-        if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            step(0, "Allow wallpaper", "Android needs storage access to show your wallpaper behind recents and the lock screen", false,
-                () -> requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 3));
-        }
-        step(0, "Try the lock screen", "Swipe up to leave it", false, () -> {
-            if (PanelService.on()) PanelService.previewLock();
-            else Toast.makeText(this, "Turn on the panel first (step 1)", Toast.LENGTH_SHORT).show();
-        });
-    }
-
-    /** A blank full screen: the next touch is where the reader is. */
-    private void pickSpot() {
-        previewing = true;
-        page.post(() -> {
-            TextView blank = text("Touch the middle of your fingerprint reader", 16, Color.WHITE, true);
-            blank.setGravity(Gravity.CENTER);
-            blank.setBackgroundColor(Color.BLACK);
-            blank.setOnTouchListener((v, e) -> {
-                if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
-                    android.util.DisplayMetrics d = LockScreen.screen(this);
-                    prefs().edit().putFloat("fp_x", e.getRawX() / d.widthPixels).putFloat("fp_y", e.getRawY() / d.heightPixels).apply();
-                    build(false);
-                }
-                return true;
-            });
-            setContentView(blank);
-        });
-    }
-
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request != 7 || result != RESULT_OK || data == null || data.getData() == null) return;
-        try {
-            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
-                android.graphics.BitmapFactory.decodeStream(in, null, o);
-            }
-            o.inSampleSize = Math.max(1, Math.max(o.outWidth, o.outHeight) / 2000);
-            o.inJustDecodeBounds = false;
-            android.graphics.Bitmap picture;
-            try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
-                picture = android.graphics.BitmapFactory.decodeStream(in, null, o);
-            }
-            try (java.io.OutputStream out = openFileOutput("lock.jpg", MODE_PRIVATE)) {
-                picture.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out);
-            }
-        } catch (Exception e) {
-            Toast.makeText(this, "Could not read that picture", Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void recentApps() {
-        toggle("Replace system recents", "Opens this one when your phone's own recents appears", "replace_recents", true);
-        choice("Recents button", "For phones with three buttons: pick the side the recents button is on, and ours takes over from it.",
-            new String[]{"Leave it", "Left", "Right"}, prefs().getInt("nav_recents", 0), i -> prefs().edit().putInt("nav_recents", i).apply());
-        if (Build.VERSION.SDK_INT < 30) {
-            step(0, Capture.projection != null ? "App previews are allowed" : "Allow app previews",
-                "Android asks to capture the screen. Needed again after a restart", false,
-                () -> startActivity(new Intent(this, CaptureActivity.class)));
-        }
-        choice("Edge handle", "Swipe the small tab inwards for recent apps. The panel also has a button.",
-            new String[]{"Off", "Right", "Left"}, prefs().getInt("handle", 1), i -> prefs().edit().putInt("handle", i).apply());
-        {
-            LinearLayout row = row();
-            row.setBackground(shape(card, 22));
-            words(row, "App previews", "Small pictures, kept in memory only");
-            Switch toggle = new Switch(this);
-            toggle.setChecked(prefs().getBoolean("previews", true));
-            toggle.setOnCheckedChangeListener((b, on) -> {
-                prefs().edit().putBoolean("previews", on).apply();
-                if (!on) Recents.previews.evictAll();
-            });
-            row.addView(toggle);
-            add(page, row, -1, -2, 8);
-        }
-    }
-
-    private void statusBar() {
-        LinearLayout row = row();
-        row.setBackground(shape(card, 22));
-        words(row, "Custom status bar", "Drawn over the system one; steps aside for full screen apps");
-        Switch toggle = new Switch(this);
-        toggle.setChecked(prefs().getBoolean("statusbar", false));
-        toggle.setOnCheckedChangeListener((b, on) -> prefs().edit().putBoolean("statusbar", on).apply());
-        row.addView(toggle);
-        add(page, row, -1, -2, 8);
-    }
-
-    private void popups() {
-        LinearLayout row = row();
-        row.setBackground(shape(card, 22));
-        words(row, "Notification popups", "Floating cards for new notifications");
-        Switch toggle = new Switch(this);
-        toggle.setChecked(prefs().getBoolean("popups", true));
-        toggle.setOnCheckedChangeListener((b, on) -> {
-            prefs().edit().putBoolean("popups", on).apply();
-            // never leave the phone with no popups at all
-            if (!on && SystemPopups.hidden(this)) hideSystemPopups(false);
-        });
-        row.addView(toggle);
-        add(page, row, -1, -2, 8);
-
-        choice("Popup style", "Attached joins the top and sides and covers Android's own banner. "
-            + "Floating suits you once Android's are hidden.", new String[]{"Attached", "Floating"},
-            prefs().getInt("popup_style", 0), i -> prefs().edit().putInt("popup_style", i).apply());
-
-        LinearLayout system = row();
-        system.setBackground(shape(card, 22));
-        words(system, "Hide Android's own popups", "Stops double banners. Needs a one-time permission");
-        Switch hide = new Switch(this);
-        hide.setChecked(SystemPopups.hidden(this));
-        hide.setOnCheckedChangeListener((b, on) -> hideSystemPopups(on));
-        system.addView(hide);
-        add(page, system, -1, -2, 8);
-
-        TextView test = add(page, text("Show a test popup", 14, ink, true), -1, dp(48), 8);
-        test.setGravity(Gravity.CENTER);
-        pressable(test, shape(card, 24), () -> {
-            if (!PanelService.on()) {
-                Toast.makeText(this, "Turn on the panel first (step 1)", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            Row sample = new Row("test");
-            sample.app = "Quick Panel";
-            sample.time = "now";
-            sample.title = "This is a popup";
-            sample.text = "Pull it down to open it out, swipe it sideways to dismiss it, or flick it up to hide it.";
-            sample.lines = Painter.countLines(sample.text);
-            sample.icon = Images.from(this, getApplicationInfo().loadIcon(getPackageManager()), 72);
-            sample.dismiss = () -> { };
-            sample.tap = () -> false;
-            PanelService.popup(sample);
-        });
-    }
-
-    private void hideSystemPopups(boolean hide) {
-        if (hide && !prefs().getBoolean("popups", true)) {
-            Toast.makeText(this, "Turn on Notification popups first", Toast.LENGTH_SHORT).show();
-        } else if (!SystemPopups.setHidden(this, hide)) {
-            explainPermission();
-        }
-        // Shizuku runs the command a moment later
-        page.postDelayed(() -> { if (!previewing) build(false); }, 700);
-    }
-
-    private void explainPermission() {
-        String command = "adb shell pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS";
-        new AlertDialog.Builder(this).setTitle("One-time permission")
-            .setMessage("Android only lets this be changed with a special permission. Give it once, either way:\n\n"
-                + "1. Start the Shizuku app, tap Shizuku under Help here, then flip this switch again.\n\n"
-                + "2. From a computer with USB debugging on, run:\n" + command + "\n\n"
-                + "On Oppo, Realme and OnePlus you may first need to switch on \"Disable permission monitoring\" in Developer options.")
-            .setPositiveButton("Copy command", (d, w) -> {
-                getSystemService(android.content.ClipboardManager.class)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("adb", command));
-                Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
-            })
-            .setNegativeButton("Close", null).show();
-    }
-
-    private void typeAccent() {
-        EditText input = new EditText(this);
-        input.setHint("#FF6600");
-        input.setSingleLine();
-        new AlertDialog.Builder(this).setTitle("Hex colour").setView(input)
-            .setPositiveButton("Save", (dialog, which) -> {
-                String hex = input.getText().toString().trim().replace("#", "");
-                if (hex.matches("[0-9a-fA-F]{6}")) saveAccent(Color.parseColor("#" + hex));
-                else Toast.makeText(this, "Use six characters, such as #FF6600", Toast.LENGTH_LONG).show();
-            })
-            .setNegativeButton("Cancel", null).show();
-    }
-
-    private void saveAccent(int colour) {
-        prefs().edit().putInt("accent", colour).apply();
-        build(false);
-    }
-
-    private void open(String action, boolean forThisApp) {
-        Intent i = new Intent(action);
-        if (forThisApp) i.setData(Uri.parse("package:" + getPackageName()));
-        try { startActivity(i); } catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-    }
-
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) { build(false); }
 
     @Override public void close() {
@@ -592,10 +369,6 @@ public class MainActivity extends Activity implements PanelView.Host {
         build(true);
     }
     @Override public void power() { Toast.makeText(this, "Power menu works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
-    @Override public void recents() {
-        if (PanelService.on()) PanelService.showRecents();
-        else Toast.makeText(this, "Turn on the panel first (step 1)", Toast.LENGTH_SHORT).show();
-    }
     @Override public void lock() { Toast.makeText(this, "Lock works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
     @Override public void screenshot() { Toast.makeText(this, "Screenshot works from the swipe-down panel", Toast.LENGTH_SHORT).show(); }
 
