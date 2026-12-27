@@ -17,6 +17,8 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     private PanelView panel;
     private RecentsView recents;
     private LockScreen lockScreen;
+    private View navCover, navProbe;
+    private long replaced;
     private View handle;
     /** The app on screen, for its preview. */
     private String current = "";
@@ -101,6 +103,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     private final SharedPreferences.OnSharedPreferenceChangeListener settings = (prefs, key) -> {
         if ("right_only".equals(key) || "mode".equals(key) || "statusbar".equals(key) || "theme".equals(key)) resetTrigger();
         if ("handle".equals(key)) addHandle();
+        if ("nav_recents".equals(key)) addNavCover();
     };
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -125,6 +128,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         running = this;
         addTrigger();
         addHandle();
+        addNavCover();
         getSharedPreferences("panel", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settings);
         IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         screen.addAction(Intent.ACTION_SCREEN_ON);
@@ -294,6 +298,53 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         windows.addView(handle, p);
     }
 
+    private void removeNavCover() {
+        if (navCover != null) { windows.removeView(navCover); navCover = null; }
+        if (navProbe != null) { windows.removeView(navProbe); navProbe = null; }
+    }
+
+    private void addNavCover() {
+        removeNavCover();
+        // 0 off, 1 the button is on the left, 2 on the right
+        int side = getSharedPreferences("panel", MODE_PRIVATE).getInt("nav_recents", 0);
+        android.util.DisplayMetrics d = LockScreen.screen(this);
+        int id = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        int height = id > 0 ? getResources().getDimensionPixelSize(id) : (int) (48 * d.density);
+        if (side == 0 || d.widthPixels > d.heightPixels || height <= 0) return;
+        navCover = new NavCover(this, this::recents);
+        WindowManager.LayoutParams p = params((int) (d.widthPixels * 0.3f), height, 0);
+        p.gravity = Gravity.BOTTOM | (side == 1 ? Gravity.LEFT : Gravity.RIGHT);
+        windows.addView(navCover, p);
+        // laid out like an ordinary app, to see when a video or game has hidden the buttons
+        View probe = navProbe = new View(this);
+        View cover = navCover;
+        probe.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            int[] at = new int[2];
+            probe.getLocationOnScreen(at);
+            boolean shown = at[1] + probe.getHeight() < LockScreen.screen(this).heightPixels - height / 2;
+            cover.setVisibility(shown ? View.VISIBLE : View.GONE);
+        });
+        WindowManager.LayoutParams q = new WindowManager.LayoutParams(1, -1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT);
+        q.gravity = Gravity.TOP | Gravity.START;
+        windows.addView(probe, q);
+    }
+
+    /** Is this the phone's own recent apps screen? Phones name it differently. */
+    private boolean systemRecents(AccessibilityEvent event, String app) {
+        boolean system = app.contains("systemui") || app.contains("launcher") || app.contains("recents")
+            || app.startsWith("com.coloros.") || app.startsWith("com.oplus.") || app.equals(Recents.launcher(this));
+        if (!system) return false;
+        String name = String.valueOf(event.getClassName()).toLowerCase(java.util.Locale.ROOT);
+        if (name.contains("recents") || name.contains("overview")) return true;
+        // where recents is part of the home screen, only what it announces gives it away
+        for (CharSequence text : event.getText()) {
+            String said = String.valueOf(text).toLowerCase(java.util.Locale.ROOT);
+            if (said.equals("recent apps") || said.equals("overview") || said.equals("recent tasks") || said.equals("recents")) return true;
+        }
+        return false;
+    }
+
     static void showRecents() {
         PanelService s = running;
         if (s != null) s.handler.post(s::recents);
@@ -321,17 +372,24 @@ public class PanelService extends AccessibilityService implements PanelView.Host
 
     /** Keeps a small picture of `app` in memory. `then` runs whether or not one could be taken. */
     private void capture(String app, Runnable then) {
-        boolean wanted = Build.VERSION.SDK_INT >= 30 && !app.isEmpty() && panel == null && recents == null
+        boolean wanted = !app.isEmpty() && panel == null && recents == null
             && getSharedPreferences("panel", MODE_PRIVATE).getBoolean("previews", true)
-            && Recents.allowed(this) && !getSystemService(KeyguardManager.class).isKeyguardLocked();
+            && !getSystemService(KeyguardManager.class).isKeyguardLocked();
         if (!wanted) { if (then != null) then.run(); return; }
+        if (Build.VERSION.SDK_INT < 30) {
+            Capture.grab(this, picture -> {
+                if (picture != null && app.equals(current)) Recents.previews.put(app, picture);
+                if (then != null) then.run();
+            });
+            return;
+        }
         takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
             @Override public void onSuccess(ScreenshotResult result) {
                 try (android.hardware.HardwareBuffer buffer = result.getHardwareBuffer()) {
                     Bitmap full = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
                     if (full != null && app.equals(current)) {
                         Bitmap copy = full.copy(Bitmap.Config.ARGB_8888, false);
-                        Recents.previews.put(app, Bitmap.createScaledBitmap(copy, copy.getWidth() / 3, copy.getHeight() / 3, true));
+                        Recents.previews.put(app, Bitmap.createScaledBitmap(copy, copy.getWidth() / 2, copy.getHeight() / 2, true));
                     }
                 }
                 if (then != null) then.run();
@@ -369,6 +427,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         removeRecents();
         resetTrigger();
         addHandle();
+        addNavCover();
         if (lockScreen.showing()) lockScreen.show();
     }
 
@@ -388,15 +447,35 @@ public class PanelService extends AccessibilityService implements PanelView.Host
                 && (app.contains("incallui") || app.contains("dialer") || app.contains("clock") || app.contains("alarm") || app.contains("camera"))) {
             lockScreen.hide();
         }
-        // keyboards, dialogs and the shade are not apps one switches between
-        if (app.equals(getPackageName()) || getPackageManager().getLaunchIntentForPackage(app) == null) {
-            if (app.equals(Recents.launcher(this))) { current = ""; handler.removeCallbacks(snap); }
+        // the phone's own recents has come up: put ours over it and send it away
+        if (getSharedPreferences("panel", MODE_PRIVATE).getBoolean("replace_recents", true) && systemRecents(event, app)) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (recents == null && now - replaced > 1500 && !getSystemService(KeyguardManager.class).isKeyguardLocked()) {
+                replaced = now;
+                handler.removeCallbacks(snap);
+                removePanel();
+                removePopup();
+                openRecents();
+                // Back, not Home: after Home, Android holds up app launches for a few seconds
+                handler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_BACK), 250);
+            }
             return;
         }
-        current = app.equals(Recents.launcher(this)) ? "" : app;
+        boolean screen = Recents.activity(this, app, event.getClassName());
+        if (app.equals(Recents.launcher(this))) {
+            current = "";
+            handler.removeCallbacks(snap);
+            return;
+        }
+        // keyboards, dialogs and the shade are not apps one switches between. Coming back to an
+        // app is not always reported as a screen of it, so one already listed counts too
+        if (app.equals(getPackageName()) || getPackageManager().getLaunchIntentForPackage(app) == null
+                || !(screen || Recents.listed(this, app)) || getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
+        current = app;
+        Recents.opened(this, app);
         // once it has had time to draw itself
         handler.removeCallbacks(snap);
-        handler.postDelayed(snap, 1500);
+        handler.postDelayed(snap, 1200);
     }
     @Override public void onInterrupt() { }
 
@@ -404,6 +483,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         running = null;
         if (tapper != null) tapper.cancel();
         handler.removeCallbacks(snap);
+        removeNavCover();
         if (lockScreen != null) lockScreen.hide();
         removeRecents();
         if (handle != null) { windows.removeView(handle); handle = null; }

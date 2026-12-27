@@ -445,11 +445,17 @@ public class MainActivity extends Activity implements PanelView.Host {
     }
 
     private void recentApps() {
-        step(6, "Usage access", "Lets the app know which apps you used", Recents.allowed(this),
-            () -> open(Settings.ACTION_USAGE_ACCESS_SETTINGS, false));
+        toggle("Replace system recents", "Opens this one when your phone's own recents appears", "replace_recents", true);
+        choice("Recents button", "For phones with three buttons: pick the side the recents button is on, and ours takes over from it.",
+            new String[]{"Leave it", "Left", "Right"}, prefs().getInt("nav_recents", 0), i -> prefs().edit().putInt("nav_recents", i).apply());
+        if (Build.VERSION.SDK_INT < 30) {
+            step(0, Capture.projection != null ? "App previews are allowed" : "Allow app previews",
+                "Android asks to capture the screen. Needed again after a restart", false,
+                () -> startActivity(new Intent(this, CaptureActivity.class)));
+        }
         choice("Edge handle", "Swipe the small tab inwards for recent apps. The panel also has a button.",
             new String[]{"Off", "Right", "Left"}, prefs().getInt("handle", 1), i -> prefs().edit().putInt("handle", i).apply());
-        if (Build.VERSION.SDK_INT >= 30) {
+        {
             LinearLayout row = row();
             row.setBackground(shape(card, 22));
             words(row, "App previews", "Small pictures, kept in memory only");

@@ -46,7 +46,7 @@ final class TileTapper {
                 AccessibilityNodeInfo tile = find(root, labels, 0);
                 if (tile != null) {
                     click(tile);
-                    handler.postDelayed(() -> finish(done), 130);
+                    handler.postDelayed(() -> finish(labels, done), 130);
                     return;
                 }
             }
@@ -62,7 +62,7 @@ final class TileTapper {
                 }
             }
             if (now - started > 2800) {
-                finish(done);
+                finish(labels, done);
                 handler.postDelayed(notFound, 250);
                 return;
             }
@@ -70,11 +70,37 @@ final class TileTapper {
         }, 45);
     }
 
-    private void finish(Runnable done) {
-        service.performGlobalAction(Build.VERSION.SDK_INT >= 31
-            ? AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE
-            : AccessibilityService.GLOBAL_ACTION_BACK);
-        handler.postDelayed(() -> { busy = false; done.run(); }, 260);
+    private void finish(String[] labels, Runnable done) {
+        close();
+        confirm(labels, done, 0);
+    }
+
+    private void close() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
+            return;
+        }
+        // one Back only steps from the toggles to the notifications, so ask for all of it to close
+        try {
+            Object bar = service.getSystemService("statusbar");
+            Class.forName("android.app.StatusBarManager").getMethod("collapsePanels").invoke(bar);
+        } catch (Exception ignored) { }
+        service.sendBroadcast(new android.content.Intent(android.content.Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
+    }
+
+    /** Looks again, and presses Back for as long as the tile is still on screen. */
+    private void confirm(String[] labels, Runnable done, int tries) {
+        handler.postDelayed(() -> {
+            boolean open = false;
+            for (AccessibilityNodeInfo root : systemRoots()) open |= find(root, labels, 0) != null;
+            if (open && tries < 3) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+                confirm(labels, done, tries + 1);
+            } else {
+                busy = false;
+                done.run();
+            }
+        }, 300);
     }
 
     private List<AccessibilityNodeInfo> systemRoots() {

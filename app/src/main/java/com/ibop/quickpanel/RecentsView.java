@@ -4,7 +4,6 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.*;
-import android.provider.Settings;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.HapticFeedbackConstants;
@@ -34,7 +33,8 @@ final class RecentsView extends View {
     private final Path round = new Path();
     private final OverScroller scroller;
     private final float d;
-    private final boolean allowed;
+    private final boolean offerPreviews;
+    private final RectF hint = new RectF();
     private float scroll, shown, grow;
     private Card dragged, opening;
     private boolean sideways, vertical, closing;
@@ -47,11 +47,10 @@ final class RecentsView extends View {
         this.done = done;
         d = getResources().getDisplayMetrics().density;
         scroller = new OverScroller(context);
-        allowed = Recents.allowed(context);
-        if (allowed) {
-            List<Recents.App> apps = Recents.load(context);
-            for (int i = 0; i < apps.size(); i++) cards.add(new Card(apps.get(i), i));
-        }
+        offerPreviews = android.os.Build.VERSION.SDK_INT < 30 && Capture.projection == null
+            && context.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean("previews", true);
+        List<Recents.App> apps = Recents.load(context);
+        for (int i = 0; i < apps.size(); i++) cards.add(new Card(apps.get(i), i));
         setContentDescription("Recent apps");
     }
 
@@ -138,7 +137,7 @@ final class RecentsView extends View {
         if (cards.isEmpty()) {
             words.setColor(Color.argb(Math.round(255 * shown), 243, 238, 250));
             words.setTextSize(16 * d);
-            canvas.drawText(allowed ? "No recent apps" : "Allow usage access to list recent apps", getWidth() / 2f, getHeight() / 2f, words);
+            canvas.drawText("Apps you open will appear here", getWidth() / 2f, getHeight() / 2f, words);
         }
         for (Card c : cards) {
             if (c != opening) card(canvas, c);
@@ -146,7 +145,7 @@ final class RecentsView extends View {
         if (opening != null) card(canvas, opening);
 
         boolean portrait = getHeight() > getWidth();
-        String label = !allowed ? "Allow" : cards.isEmpty() ? "Close" : "Close all";
+        String label = cards.isEmpty() ? "Close" : "Close all";
         float cx = getWidth() / 2f, cy = getHeight() * (portrait ? 0.87f : 0.91f) + (1 - shown) * 80 * d;
         button.set(cx - 64 * d, cy - 22 * d, cx + 64 * d, cy + 22 * d);
         paint.setShader(null);
@@ -155,6 +154,14 @@ final class RecentsView extends View {
         words.setColor(Color.argb(Math.round(255 * shown), 31, 26, 38));
         words.setTextSize(14 * d);
         canvas.drawText(label, cx, cy + 5 * d, words);
+        if (offerPreviews) {
+            hint.set(cx - 100 * d, 36 * d, cx + 100 * d, 70 * d);
+            paint.setColor(Color.argb(Math.round(70 * shown), 255, 255, 255));
+            canvas.drawRoundRect(hint, 17 * d, 17 * d, paint);
+            words.setColor(Color.argb(Math.round(255 * shown), 243, 238, 250));
+            words.setTextSize(13 * d);
+            canvas.drawText("Tap to turn on previews", cx, hint.centerY() + 5 * d, words);
+        }
         if (moving) postInvalidateOnAnimation();
     }
 
@@ -272,11 +279,13 @@ final class RecentsView extends View {
     }
 
     private void tapped(float x, float y) {
+        if (offerPreviews && hint.contains(x, y)) {
+            getContext().startActivity(new Intent(getContext(), CaptureActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            done.run();
+            return;
+        }
         if (button.contains(x, y)) {
-            if (!allowed) {
-                getContext().startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                leave();
-            } else if (cards.isEmpty()) {
+            if (cards.isEmpty()) {
                 leave();
             } else {
                 // one after another

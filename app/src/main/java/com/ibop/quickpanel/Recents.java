@@ -1,9 +1,7 @@
 package com.ibop.quickpanel;
 
 import android.app.ActivityManager;
-import android.app.AppOpsManager;
-import android.app.usage.UsageEvents;
-import android.app.usage.UsageStatsManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -11,15 +9,14 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
-import android.os.Process;
+import android.os.SystemClock;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
 /**
- * Android keeps its own recent tasks to itself, so this is built from usage access: which apps
- * were on screen, newest first. Previews are screenshots held in memory only.
+ * The apps that were actually on screen since the phone started, newest first: what the system's
+ * own recents would show. The accessibility service reports them. Previews stay in memory.
  */
 final class Recents {
     static final class App {
@@ -30,37 +27,52 @@ final class Recents {
 
     static final android.util.LruCache<String, Bitmap> previews = new android.util.LruCache<>(12);
 
-    static boolean allowed(Context c) {
-        AppOpsManager ops = c.getSystemService(AppOpsManager.class);
-        return ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.getPackageName()) == AppOpsManager.MODE_ALLOWED;
-    }
-
-    private static SharedPreferences closed(Context c) { return c.getSharedPreferences("closed", Context.MODE_PRIVATE); }
+    private static SharedPreferences store(Context c) { return c.getSharedPreferences("recents", Context.MODE_PRIVATE); }
 
     static String launcher(Context c) {
         ResolveInfo home = c.getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
         return home == null || home.activityInfo == null ? "" : home.activityInfo.packageName;
     }
 
-    static List<App> load(Context c) {
-        long now = System.currentTimeMillis();
-        UsageEvents events = c.getSystemService(UsageStatsManager.class).queryEvents(now - 24 * 3600_000L, now);
-        Map<String, Long> seen = new HashMap<>();
-        UsageEvents.Event e = new UsageEvents.Event();
-        while (events != null && events.hasNextEvent()) {
-            events.getNextEvent(e);
-            if (e.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) seen.put(e.getPackageName(), e.getTimeStamp());
+    /** A real screen, as opposed to a keyboard, popup or toast of some app. */
+    static boolean activity(Context c, String pkg, CharSequence name) {
+        if (name == null) return false;
+        try {
+            c.getPackageManager().getActivityInfo(new ComponentName(pkg, name.toString()), 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
         }
-        List<String> order = new ArrayList<>(seen.keySet());
-        order.sort((a, b) -> Long.compare(seen.get(b), seen.get(a)));
+    }
+
+    private static List<String> saved(Context c) {
+        SharedPreferences s = store(c);
+        // a restart empties the list, as it does the system's
+        long boot = System.currentTimeMillis() - SystemClock.elapsedRealtime();
+        String list = Math.abs(boot - s.getLong("boot", 0)) < 60_000 ? s.getString("list", "") : "";
+        return new ArrayList<>(list.isEmpty() ? new ArrayList<String>() : Arrays.asList(list.split(",")));
+    }
+
+    private static void save(Context c, List<String> list) {
+        store(c).edit().putLong("boot", System.currentTimeMillis() - SystemClock.elapsedRealtime())
+            .putString("list", String.join(",", list)).apply();
+    }
+
+    static boolean listed(Context c, String pkg) { return saved(c).contains(pkg); }
+
+    static void opened(Context c, String pkg) {
+        List<String> list = saved(c);
+        if (!list.isEmpty() && list.get(0).equals(pkg)) return;
+        list.remove(pkg);
+        list.add(0, pkg);
+        while (list.size() > 15) list.remove(list.size() - 1);
+        save(c, list);
+    }
+
+    static List<App> load(Context c) {
         PackageManager pm = c.getPackageManager();
-        String home = launcher(c);
-        SharedPreferences gone = closed(c);
         List<App> out = new ArrayList<>();
-        for (String pkg : order) {
-            if (pkg.equals(c.getPackageName()) || pkg.equals(home) || pm.getLaunchIntentForPackage(pkg) == null) continue;
-            // swiped away and not used since
-            if (seen.get(pkg) <= gone.getLong(pkg, 0)) continue;
+        for (String pkg : saved(c)) {
             try {
                 App app = new App();
                 app.pkg = pkg;
@@ -69,14 +81,15 @@ final class Recents {
                 app.preview = previews.get(pkg);
                 out.add(app);
             } catch (PackageManager.NameNotFoundException ignored) { }
-            if (out.size() == 15) break;
         }
         return out;
     }
 
     /** Takes it off the list and frees what Android lets one app free of another. */
     static void close(Context c, String pkg) {
-        closed(c).edit().putLong(pkg, System.currentTimeMillis()).apply();
+        List<String> list = saved(c);
+        list.remove(pkg);
+        save(c, list);
         previews.remove(pkg);
         // with Shizuku it can really be stopped
         if (!Controls.shell("am force-stop " + Controls.quote(pkg))) {
