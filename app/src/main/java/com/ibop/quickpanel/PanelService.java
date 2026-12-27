@@ -411,6 +411,8 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     }
 
     @Override public void close() {
+        // nothing of the system's should be left behind ours
+        if (tapper != null && !tapper.busy()) tapper.collapse();
         PanelView closing = panel;
         if (closing != null) closing.slideTo(0, () -> { if (panel == closing) removePanel(); });
     }
@@ -466,6 +468,13 @@ public class PanelService extends AccessibilityService implements PanelView.Host
             current = "";
             handler.removeCallbacks(snap);
             return;
+        }
+        // the system panel turning up behind ours, outside a tap of our own
+        if (panel != null && !tapper.busy() && app.contains("systemui")) {
+            String said = (event.getClassName() + " " + event.getText()).toLowerCase(java.util.Locale.ROOT);
+            if (said.contains("shade") || said.contains("quick settings") || said.contains("statusbar") || said.contains("expanded")) {
+                tapper.collapse();
+            }
         }
         // keyboards, dialogs and the shade are not apps one switches between. Coming back to an
         // app is not always reported as a screen of it, so one already listed counts too

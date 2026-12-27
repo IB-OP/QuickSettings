@@ -71,34 +71,63 @@ final class TileTapper {
     }
 
     private void finish(String[] labels, Runnable done) {
-        close();
+        collapse();
         confirm(labels, done, 0);
     }
 
-    private void close() {
+    /**
+     * Sends the system panel away. Phones differ in which of these they obey, so all of them are
+     * used, as QuickSettings does. Each does nothing when no panel is open.
+     */
+    void collapse() {
         if (Build.VERSION.SDK_INT >= 31) {
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
-            return;
         }
-        // one Back only steps from the toggles to the notifications, so ask for all of it to close
         try {
-            Object bar = service.getSystemService("statusbar");
-            Class.forName("android.app.StatusBarManager").getMethod("collapsePanels").invoke(bar);
+            service.sendBroadcast(new android.content.Intent(android.content.Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
         } catch (Exception ignored) { }
-        service.sendBroadcast(new android.content.Intent(android.content.Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
+        Object bar = service.getSystemService("statusbar");
+        for (String name : new String[]{"collapsePanels", "collapse"}) {
+            try {
+                bar.getClass().getMethod(name).invoke(bar);
+                return;
+            } catch (Exception ignored) { }
+        }
     }
 
-    /** Looks again, and presses Back for as long as the tile is still on screen. */
+    /** A tall system window is the panel, whatever it is showing: toggles or notifications. */
+    private boolean shadeOpen(String[] labels) {
+        int screen = LockScreen.screen(service).heightPixels;
+        Rect bounds = new Rect();
+        for (AccessibilityWindowInfo window : service.getWindows()) {
+            if (window.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
+            AccessibilityNodeInfo root = window.getRoot();
+            if (root == null || root.getPackageName() == null || !root.getPackageName().toString().contains("systemui")) continue;
+            window.getBoundsInScreen(bounds);
+            CharSequence title = window.getTitle();
+            boolean volume = title != null && title.toString().toLowerCase(Locale.ROOT).contains("volume");
+            if (!volume && bounds.height() > screen / 2 && bounds.width() > LockScreen.screen(service).widthPixels / 2) return true;
+        }
+        for (AccessibilityNodeInfo root : systemRoots()) {
+            if (find(root, labels, 0) != null) return true;
+        }
+        return false;
+    }
+
+    /** Looks again, and keeps closing for as long as the panel is still there. */
     private void confirm(String[] labels, Runnable done, int tries) {
         handler.postDelayed(() -> {
-            boolean open = false;
-            for (AccessibilityNodeInfo root : systemRoots()) open |= find(root, labels, 0) != null;
-            if (open && tries < 3) {
+            if (shadeOpen(labels) && tries < 4) {
+                collapse();
+                // Back as well, for phones that ignore the rest
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
                 confirm(labels, done, tries + 1);
             } else {
                 busy = false;
                 done.run();
+                // some phones finish opening late, after they were told to close
+                handler.postDelayed(this::collapse, 350);
+                handler.postDelayed(this::collapse, 1100);
             }
         }, 300);
     }
