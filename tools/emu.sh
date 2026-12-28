@@ -53,26 +53,4 @@ adb shell cmd uimode night yes; shot 12-landscape-dark 5
 adb logcat -d | grep -E "QuickPanel|FATAL|ANR in" | head -100 > out/log.txt
 adb logcat -d | grep -A25 "FATAL EXCEPTION" | head -150 >> out/log.txt
 for v in out/*.mp4; do ffmpeg -v error -i $v -vf "fps=6,scale=180:-1,tile=8x5" -frames:v 1 ${v%.mp4}-frames.png || true; done
-# control: the system's own panel pressed by hand, without the app's help
-state() { adb shell settings get global airplane_mode_on; }
-adb shell settings put system user_rotation 0; adb shell input keyevent 3; sleep 3
-for n in 1 2; do
-  adb shell cmd statusbar expand-settings; sleep 4
-  adb exec-out screencap -p > out/control$n.png
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb pull /sdcard/ui.xml out/ui$n.xml >/dev/null
-  xy=$(python3 -I -c "
-import re,sys
-s=open('out/ui$n.xml').read()
-for m in re.finditer(r'<node [^>]*>', s):
-    t=m.group(0)
-    if 'irplane' in t:
-        a=[int(x) for x in re.findall(r'\d+', re.search(r'bounds=\"([^\"]*)', t).group(1))]
-        print((a[0]+a[2])//2, (a[1]+a[3])//2); break
-")
-  before=$(state)
-  [ -n "$xy" ] && adb shell input tap $xy
-  sleep 5
-  echo "by hand, tile at $xy: $before -> $(state)" >> out/states.txt
-  adb shell cmd statusbar collapse; sleep 2
-done
 true

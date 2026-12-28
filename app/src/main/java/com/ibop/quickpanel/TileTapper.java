@@ -55,7 +55,7 @@ final class TileTapper {
             long now = SystemClock.uptimeMillis();
             List<AccessibilityNodeInfo> roots = systemRoots();
             for (AccessibilityNodeInfo root : roots) {
-                AccessibilityNodeInfo tile = find(root, labels, 0);
+                AccessibilityNodeInfo tile = find(root, labels);
                 if (tile != null) {
                     // a tile still sliding into place can ignore a press: wait until it stays put
                     Rect at = new Rect();
@@ -132,7 +132,7 @@ final class TileTapper {
             if (!volume && bounds.height() > screen / 2 && bounds.width() > Looks.screen(service).widthPixels / 2) return true;
         }
         for (AccessibilityNodeInfo root : systemRoots()) {
-            if (find(root, labels, 0) != null) return true;
+            if (find(root, labels) != null) return true;
         }
         return false;
     }
@@ -178,24 +178,43 @@ final class TileTapper {
         return false;
     }
 
-    private AccessibilityNodeInfo find(AccessibilityNodeInfo node, String[] labels, int depth) {
+    /**
+     * The tile with one of these names. A tile's own description is trusted first: other tiles can
+     * show the same words underneath (mobile data says "Airplane mode" while that is on).
+     */
+    private AccessibilityNodeInfo find(AccessibilityNodeInfo root, String[] labels) {
+        AccessibilityNodeInfo named = search(root, labels, 0, false);
+        return named != null ? named : search(root, labels, 0, true);
+    }
+
+    private AccessibilityNodeInfo search(AccessibilityNodeInfo node, String[] labels, int depth, boolean byText) {
         if (node == null || depth > 40) return null;
         if (depth < 3) node.refresh();
-        if (node.isVisibleToUser() && (matches(node.getContentDescription(), labels) || matches(node.getText(), labels))) return node;
+        if (node.isVisibleToUser()) {
+            boolean found = byText ? matches(node.getText(), labels) && !belongsElsewhere(node, labels)
+                : matches(node.getContentDescription(), labels);
+            if (found) return node;
+        }
         for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo found = find(node.getChild(i), labels, depth + 1);
+            AccessibilityNodeInfo found = search(node.getChild(i), labels, depth + 1, byText);
             if (found != null) return found;
         }
         return null;
     }
 
+    /** Is this text part of a tile that calls itself something else? */
+    private static boolean belongsElsewhere(AccessibilityNodeInfo node, String[] labels) {
+        AccessibilityNodeInfo up = node.getParent();
+        for (int i = 0; up != null && i < 4; i++, up = up.getParent()) {
+            CharSequence name = up.getContentDescription();
+            if (name != null && name.length() > 0) return !matches(name, labels);
+        }
+        return false;
+    }
+
     private void click(AccessibilityNodeInfo tile) {
         AccessibilityNodeInfo node = tile;
         for (int up = 0; node != null && up < 4; up++, node = node.getParent()) {
-            Rect b = new Rect();
-            node.getBoundsInScreen(b);
-            android.util.Log.i("QuickPanel", "node " + node.getClassName() + " " + b + " clickable=" + node.isClickable()
-                + " text=" + node.getText() + " desc=" + node.getContentDescription());
             if (node.isClickable() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
         }
         Rect r = new Rect();
