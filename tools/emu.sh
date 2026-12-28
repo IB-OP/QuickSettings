@@ -47,10 +47,17 @@ shot 08-app-landscape 1
 adb shell input swipe 800 5 800 600 300; shot 09-landscape 4
 adb shell input swipe 300 500 300 200 400; shot 10-landscape-left
 adb shell input swipe 1100 500 1100 200 400; shot 11-landscape-right
+focus() { echo "$1: $(adb shell dumpsys window | grep -m1 mCurrentFocus)" >> out/states.txt; }
+focus "behind before"
 film 13-landscape-airplane 640 384
 sleep 6
 echo "airplane after landscape press: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
 shot 14-landscape-after
+focus "behind after turning on"
+adb shell input tap 640 384; sleep 10
+echo "airplane after second landscape press: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
+shot 15-landscape-off
+focus "behind after turning off"
 adb shell cmd uimode night yes; shot 12-landscape-dark 5
 adb logcat -d | grep -E "QuickPanel|FATAL|ANR in" | head -100 > out/log.txt
 adb logcat -d | grep -A25 "FATAL EXCEPTION" | head -150 >> out/log.txt

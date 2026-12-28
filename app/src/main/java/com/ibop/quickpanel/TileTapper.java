@@ -106,8 +106,8 @@ final class TileTapper {
     }
 
     /** A tall system window is the panel, whatever it is showing: toggles or notifications. */
-    private boolean shadeOpen(String[] labels) {
-        int screen = Looks.screen(service).heightPixels;
+    private boolean shadeWindow() {
+        android.util.DisplayMetrics screen = Looks.screen(service);
         Rect bounds = new Rect();
         for (AccessibilityWindowInfo window : service.getWindows()) {
             if (window.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
@@ -116,8 +116,12 @@ final class TileTapper {
             window.getBoundsInScreen(bounds);
             CharSequence title = window.getTitle();
             boolean volume = title != null && title.toString().toLowerCase(Locale.ROOT).contains("volume");
-            if (!volume && bounds.height() > screen / 2 && bounds.width() > Looks.screen(service).widthPixels / 2) return true;
+            if (!volume && bounds.height() > screen.heightPixels / 2 && bounds.width() > screen.widthPixels / 2) return true;
         }
+        return false;
+    }
+
+    private boolean tileShowing(String[] labels) {
         for (AccessibilityNodeInfo root : systemRoots()) {
             if (find(root, labels) != null) return true;
         }
@@ -127,10 +131,12 @@ final class TileTapper {
     /** Looks again, and keeps closing for as long as the panel is still there. */
     private void confirm(String[] labels, Runnable done, int tries) {
         handler.postDelayed(() -> {
-            if (shadeOpen(labels) && tries < 6) {
+            boolean window = shadeWindow();
+            if ((window || tileShowing(labels)) && tries < 6) {
                 collapse();
-                // Back as well, for phones that ignore the rest
-                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+                // Back as well, for phones that ignore the rest. Only when the panel is surely
+                // there: otherwise it would reach the app behind and close that
+                if (window) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
                 confirm(labels, done, tries + 1);
             } else {
                 busy = false;
@@ -147,6 +153,11 @@ final class TileTapper {
         for (AccessibilityWindowInfo window : service.getWindows()) {
             AccessibilityNodeInfo root = window.getRoot();
             if (root == null || root.getPackageName() == null) continue;
+            // the status bar has icons named like tiles, and is not the panel
+            Rect bounds = new Rect();
+            window.getBoundsInScreen(bounds);
+            android.util.DisplayMetrics screen = Looks.screen(service);
+            if (bounds.height() < screen.heightPixels / 4 || bounds.width() < screen.widthPixels / 3) continue;
             root.refresh();
             String name = root.getPackageName().toString();
             if (name.contains("systemui") || name.startsWith("com.oplus.") || name.startsWith("com.coloros.")) out.add(root);
