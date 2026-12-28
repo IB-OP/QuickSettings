@@ -33,9 +33,6 @@ final class TileTapper {
         handler = new Handler(thread.getLooper());
     }
 
-    /** Where the tile was at the last look. */
-    private final Rect seen = new Rect();
-
     boolean busy() { return busy; }
 
     void close() { handler.removeCallbacksAndMessages(null); thread.quitSafely(); busy = false; }
@@ -44,7 +41,6 @@ final class TileTapper {
     void tap(String[] labels, Runnable uncover, Runnable done, Runnable notFound) {
         if (busy) return;
         busy = true;
-        seen.setEmpty();
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
         look(labels, uncover, done, notFound, SystemClock.uptimeMillis(), 0, 0);
     }
@@ -57,18 +53,9 @@ final class TileTapper {
             for (AccessibilityNodeInfo root : roots) {
                 AccessibilityNodeInfo tile = find(root, labels);
                 if (tile != null) {
-                    // a tile still sliding into place can ignore a press: wait until it stays put
-                    Rect at = new Rect();
-                    tile.refresh();
-                    tile.getBoundsInScreen(at);
-                    if (!at.equals(seen) && now - started < 3000) {
-                        seen.set(at);
-                        handler.postDelayed(() -> look(labels, uncover, done, notFound, started, page, scrolled), 90);
-                        return;
-                    }
                     android.util.Log.i("QuickPanel", "pressing " + labels[0] + " after " + (now - started) + " ms");
                     click(tile);
-                    handler.postDelayed(() -> finish(labels, done), 250);
+                    handler.postDelayed(() -> finish(labels, done), 130);
                     return;
                 }
             }
