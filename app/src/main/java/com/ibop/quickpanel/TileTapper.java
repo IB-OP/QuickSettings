@@ -192,6 +192,10 @@ final class TileTapper {
     private void click(AccessibilityNodeInfo tile) {
         AccessibilityNodeInfo node = tile;
         for (int up = 0; node != null && up < 4; up++, node = node.getParent()) {
+            Rect b = new Rect();
+            node.getBoundsInScreen(b);
+            android.util.Log.i("QuickPanel", "node " + node.getClassName() + " " + b + " clickable=" + node.isClickable()
+                + " text=" + node.getText() + " desc=" + node.getContentDescription());
             if (node.isClickable() && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
         }
         Rect r = new Rect();
