@@ -134,9 +134,9 @@ final class TileTapper {
             boolean window = shadeWindow();
             if ((window || tileShowing(labels)) && tries < 6) {
                 collapse();
-                // Back as well, for phones that ignore the rest. Only when the panel is surely
-                // there: otherwise it would reach the app behind and close that
-                if (window) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+                // Back as a last resort, for phones that ignore the rest. Not before the panel has had
+                // time to slide away: a Back sent while it is leaving reaches the app behind
+                if (window && tries >= 2) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
                 confirm(labels, done, tries + 1);
             } else {
                 busy = false;
@@ -145,7 +145,7 @@ final class TileTapper {
                 handler.postDelayed(this::collapse, 350);
                 handler.postDelayed(this::collapse, 1100);
             }
-        }, tries == 0 ? 140 : 220);
+        }, tries == 0 ? 160 : 320);
     }
 
     private List<AccessibilityNodeInfo> systemRoots() {
