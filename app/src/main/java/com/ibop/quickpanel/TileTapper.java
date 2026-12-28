@@ -53,15 +53,16 @@ final class TileTapper {
             for (AccessibilityNodeInfo root : roots) {
                 AccessibilityNodeInfo tile = find(root, labels, 0);
                 if (tile != null) {
+                    android.util.Log.i("QuickPanel", "pressing " + labels[0] + " after " + (now - started) + " ms");
                     click(tile);
                     handler.postDelayed(() -> finish(labels, done), 90);
                     return;
                 }
             }
             // some phones do not report windows that are covered: show the screen and keep looking
-            if (now - started > 700) main.post(uncover);
+            if (now - started > 1500) main.post(uncover);
             // give the shade time to arrive, then try the following pages
-            if (now - started > 900 && now - scrolled > 350 && page < 4) {
+            if (now - started > 1300 && now - scrolled > 450 && page < 4) {
                 for (AccessibilityNodeInfo root : roots) {
                     if (scroll(root, 0)) {
                         look(labels, uncover, done, notFound, started, page + 1, now);
@@ -69,7 +70,8 @@ final class TileTapper {
                     }
                 }
             }
-            if (now - started > 2800) {
+            if (now - started > 4000) {
+                android.util.Log.w("QuickPanel", "no tile " + labels[0] + " among " + roots.size() + " system windows");
                 finish(labels, done);
                 main.postDelayed(notFound, 500);
                 return;
@@ -145,6 +147,7 @@ final class TileTapper {
         for (AccessibilityWindowInfo window : service.getWindows()) {
             AccessibilityNodeInfo root = window.getRoot();
             if (root == null || root.getPackageName() == null) continue;
+            root.refresh();
             String name = root.getPackageName().toString();
             if (name.contains("systemui") || name.startsWith("com.oplus.") || name.startsWith("com.coloros.")) out.add(root);
         }
@@ -164,6 +167,7 @@ final class TileTapper {
 
     private AccessibilityNodeInfo find(AccessibilityNodeInfo node, String[] labels, int depth) {
         if (node == null || depth > 40) return null;
+        if (depth < 3) node.refresh();
         if (node.isVisibleToUser() && (matches(node.getContentDescription(), labels) || matches(node.getText(), labels))) return node;
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo found = find(node.getChild(i), labels, depth + 1);

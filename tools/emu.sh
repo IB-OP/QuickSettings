@@ -27,17 +27,24 @@ shot 05-after-airplane
 adb shell input tap 612 723; sleep 5
 echo "airplane again $(adb shell settings get global airplane_mode_on)" >> out/states.txt
 shot 06-after-again
-adb shell input swipe 360 1500 360 300 200; shot 07-scrolled-or-closed
+# the home screen stays upright, so turn an app that rotates
 adb shell input keyevent 3; sleep 2
+echo "location before $(adb shell settings get secure location_mode)" >> out/states.txt
+adb shell input swipe 360 5 360 900 300; sleep 3
+film 07-location 612 854
+echo "location after $(adb shell settings get secure location_mode)" >> out/states.txt
+shot 07-after-location
+adb shell input keyevent 4; adb shell input keyevent 3
+adb shell am start -a android.settings.SETTINGS; sleep 3
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1
 sleep 6
-shot 08-home-landscape 1
-adb shell input swipe 800 5 800 600 300; shot 09-landscape 3
+shot 08-app-landscape 1
+adb shell input swipe 800 5 800 600 300; shot 09-landscape 4
 adb shell input swipe 300 500 300 200 400; shot 10-landscape-left
 adb shell input swipe 1100 500 1100 200 400; shot 11-landscape-right
 adb shell cmd uimode night yes; shot 12-landscape-dark 5
-adb logcat -d | grep -E -A25 "FATAL EXCEPTION|AndroidRuntime|QuickPanel|ANR in" | head -300 > out/log.txt
-adb shell dumpsys window windows | grep -c "$P" > out/windows.txt
+adb logcat -d | grep -E "QuickPanel|FATAL|ANR in" | head -100 > out/log.txt
+adb logcat -d | grep -A25 "FATAL EXCEPTION" | head -150 >> out/log.txt
 for v in out/*.mp4; do ffmpeg -v error -i $v -vf "fps=6,scale=180:-1,tile=8x5" -frames:v 1 ${v%.mp4}-frames.png || true; done
 true

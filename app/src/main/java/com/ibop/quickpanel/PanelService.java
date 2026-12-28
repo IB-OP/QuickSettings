@@ -240,7 +240,8 @@ public class PanelService extends AccessibilityService implements PanelView.Host
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         // the system panel turning up behind ours, outside a tap of our own
-        if (panel == null || covering || tapper.busy() || event.getPackageName() == null
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || panel == null || covering || tapper.busy() || event.getPackageName() == null
                 || !event.getPackageName().toString().contains("systemui")) return;
         String said = (event.getClassName() + " " + event.getText()).toLowerCase(java.util.Locale.ROOT);
         if (said.contains("shade") || said.contains("quick settings") || said.contains("statusbar") || said.contains("expanded")) {

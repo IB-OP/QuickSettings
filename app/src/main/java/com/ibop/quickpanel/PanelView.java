@@ -162,7 +162,8 @@ final class PanelView extends View implements Painter.Source {
 
     /** Reads Android in the background, so no frame is ever held up. */
     private void refresh() {
-        if (engine == 0) return;
+        // while covered the switches keep what was just asked for, and are read again afterwards
+        if (engine == 0 || covering) return;
         if (loading) { again = true; return; }
         loading = true;
         int kind = kind();
@@ -178,7 +179,7 @@ final class PanelView extends View implements Painter.Source {
             Snapshot done = s;
             post(() -> {
                 loading = false;
-                if (done != null && engine != 0) apply(done);
+                if (done != null && engine != 0 && !covering) apply(done);
                 if (again) { again = false; refresh(); }
             });
         });
