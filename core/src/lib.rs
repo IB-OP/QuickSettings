@@ -912,7 +912,7 @@ impl Panel {
             if self.has_media {
                 o.text(PANEL_TEXT + 9, 406.0, 31.0, 13.0, t.dim, false, 200.0, 0, 1);
             }
-            o.text(PANEL_TEXT + 3, 320.0, 31.0, 12.0, t.dim, false, 70.0, 2, 1);
+            o.text(PANEL_TEXT + 3, 360.0, 31.0, 12.0, t.dim, false, 140.0, 2, 1);
             o.text(PANEL_TEXT + 2, right, 31.0, 13.0, t.text, true, 60.0, 2, 1);
         } else {
             if self.has_media {

@@ -383,9 +383,14 @@ final class PanelView extends View implements Painter.Source {
             // nothing of the system panel may show, and nothing should seem to change
             int colour = Native.backing(engine);
             if (still != null) {
-                canvas.drawBitmap(still, null, new Rect(0, 0, getWidth(), getHeight()), null);
+                int[] at = new int[2];
+                getLocationOnScreen(at);
+                canvas.drawBitmap(still, -at[0], -at[1], null);
                 backing.setColor(colour);
-                canvas.drawRect(left(), 0, left() + units() * s, height, backing);
+                backing.setAlpha(255);
+                // the same rounded bottom the sheet has, until it reaches the end of the screen
+                float corner = height < getHeight() - 1 ? 32 * s : 0;
+                canvas.drawRoundRect(left(), -corner, left() + units() * s, height, corner, corner, backing);
             } else {
                 canvas.drawColor(colour);
             }

@@ -24,8 +24,10 @@ echo "airplane before $(adb shell settings get global airplane_mode_on)" > out/s
 film 04-airplane 612 723
 echo "airplane after $(adb shell settings get global airplane_mode_on)" >> out/states.txt
 shot 05-after-airplane
-adb shell input tap 612 723; sleep 5
-echo "airplane again $(adb shell settings get global airplane_mode_on)" >> out/states.txt
+for n in 2 3 4; do
+  adb shell input tap 612 723; sleep 9
+  echo "airplane after press $n: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
+done
 shot 06-after-again
 # the home screen stays upright, so turn an app that rotates
 adb shell input keyevent 3; sleep 2
@@ -43,6 +45,10 @@ shot 08-app-landscape 1
 adb shell input swipe 800 5 800 600 300; shot 09-landscape 4
 adb shell input swipe 300 500 300 200 400; shot 10-landscape-left
 adb shell input swipe 1100 500 1100 200 400; shot 11-landscape-right
+film 13-landscape-airplane 640 384
+sleep 6
+echo "airplane after landscape press: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
+shot 14-landscape-after
 adb shell cmd uimode night yes; shot 12-landscape-dark 5
 adb logcat -d | grep -E "QuickPanel|FATAL|ANR in" | head -100 > out/log.txt
 adb logcat -d | grep -A25 "FATAL EXCEPTION" | head -150 >> out/log.txt
