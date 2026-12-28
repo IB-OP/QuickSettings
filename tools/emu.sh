@@ -21,14 +21,16 @@ adb shell input swipe 360 5 360 900 300; shot 02-panel 3
 adb shell input tap 652 353; shot 03-volumes
 adb shell input tap 652 353; sleep 2
 echo "airplane before $(adb shell settings get global airplane_mode_on)" > out/states.txt
-film 04-airplane 612 723
-echo "airplane after $(adb shell settings get global airplane_mode_on)" >> out/states.txt
-shot 05-after-airplane
-for n in 2 3 4; do
-  adb shell input tap 612 723; sleep 9
-  echo "airplane after press $n: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
+mark() { adb shell log -t QuickPanel "TEST $1"; }
+mark "press 1"; film 04-airplane 612 723
+sleep 10
+echo "after press 1: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
+shot 05-after-1 1
+for n in 2 3 4 5 6; do
+  mark "press $n"; adb shell input tap 612 723; sleep 14
+  echo "after press $n: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
+  shot 06-after-$n 1
 done
-shot 06-after-again
 # the home screen stays upright, so turn an app that rotates
 adb shell input keyevent 3; sleep 2
 echo "location before $(adb shell settings get secure location_mode)" >> out/states.txt
