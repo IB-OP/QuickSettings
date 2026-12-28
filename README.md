@@ -23,6 +23,9 @@ Android does not let apps flip airplane mode, mobile data, hotspot, location and
 For those the panel opens your phone's quick settings behind itself and taps the tile, so the
 tile must exist there.
 
+Version 1.0 was tested on an Android 11 emulator. Phone makers change the system panel, so
+toggles that go through it may behave differently on your phone.
+
 ## Build
 `.github/workflows/apk.yml` builds it on GitHub Actions. Locally: build `core` with
 [cargo-ndk](https://github.com/bbqsrc/cargo-ndk) into `app/src/main/jniLibs`, then `gradle :app:assembleRelease`.

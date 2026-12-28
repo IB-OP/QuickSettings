@@ -3,6 +3,8 @@ on:
   push:
     branches: [rust-panel]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,8 +38,20 @@ jobs:
           mkdir -p ~/.android
           keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug"
       - name: Build APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: gradle :app:assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: quick-panel
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/release/*.apk
+      # a commit with [release] in its message publishes the version in app/build.gradle
+      - name: Publish the release
+        if: contains(github.event.head_commit.message, '[release]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # a fresh key would stop the new APK installing over earlier ones
+          test "${{ steps.key.outputs.cache-hit }}" = "true"
+          version=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" app/build.gradle)
+          cp app/build/outputs/apk/release/app-release.apk "QuickPanel-$version.apk"
+          gh release create "v$version" "QuickPanel-$version.apk" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Quick Panel $version" --notes-file RELEASE_NOTES.md --latest
