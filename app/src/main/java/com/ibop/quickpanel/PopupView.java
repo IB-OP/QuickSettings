@@ -26,6 +26,9 @@ final class PopupView extends View implements Painter.Source {
     private final Runnable timeout = this::leave;
 
     private final boolean attached;
+    private final float inset;
+    /** In the engine's units; an attached popup is as wide as its window. */
+    private float width = 390;
 
     PopupView(Context context, Row row, Owner owner, boolean attached, int statusBar) {
         super(context);
@@ -33,7 +36,8 @@ final class PopupView extends View implements Painter.Source {
         this.owner = owner;
         this.attached = attached;
         engine = Native.create();
-        Native.popup(engine, attached, statusBar / scale());
+        inset = statusBar / scale();
+        Native.popup(engine, attached, inset, width);
         boolean dark = Looks.dark(context);
         int accent = context.getSharedPreferences("panel", Context.MODE_PRIVATE).getInt("accent", 0);
         if (accent == 0 && Build.VERSION.SDK_INT >= 31) {
@@ -52,6 +56,13 @@ final class PopupView extends View implements Painter.Source {
 
     int startHeight() { return Math.round((attached ? 220 : 110) * scale()); }
     int startWidth() { return Math.round(390 * scale()); }
+
+    @Override protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
+        if (engine == 0 || !attached) return;
+        width = Math.max(390, w / scale());
+        Native.popup(engine, attached, inset, width);
+        invalidate();
+    }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
@@ -88,7 +99,7 @@ final class PopupView extends View implements Painter.Source {
             post(() -> owner.popupResize(this, height));
         }
         canvas.save();
-        canvas.translate((getWidth() - 390 * s) / 2, 0);
+        canvas.translate((getWidth() - width * s) / 2, 0);
         canvas.scale(s, s);
         painter.draw(canvas, commands, this);
         canvas.restore();
@@ -111,7 +122,7 @@ final class PopupView extends View implements Painter.Source {
             case MotionEvent.ACTION_UP: kind = 2; break;
             default: kind = 3; break;
         }
-        int action = Native.touch(engine, kind, (e.getX() - (getWidth() - 390 * s) / 2) / s, e.getY() / s, e.getEventTime());
+        int action = Native.touch(engine, kind, (e.getX() - (getWidth() - width * s) / 2) / s, e.getY() / s, e.getEventTime());
         if (action == 99) {
             leave();
         } else if (action == 80) {

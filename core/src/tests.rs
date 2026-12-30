@@ -220,3 +220,15 @@ fn a_popup_swiped_sideways_is_dismissed() {
     settle(&mut p);
     assert_eq!(p.next_event(), DISMISS);
 }
+
+#[test]
+fn an_attached_popup_spans_a_phone_on_its_side() {
+    let mut p = popup(true);
+    p.popup_width = 1000.0;
+    settle(&mut p);
+    assert_eq!(p.width(), 1000.0);
+    assert!(p.height() >= 30.0 + 196.0 - 1.0);
+    let (_, q) = p.visible_rows()[0];
+    assert_eq!(q.x, 321.0);
+    assert_eq!(tap(&mut p, q.x + 100.0, q.y + 30.0), ROW);
+}
