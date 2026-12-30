@@ -1,0 +1,11 @@
+switch for Hide Android's own popups at 605 919
+no permission: heads_up=1 sms_notes=0
+sms arrived: heads_up=1 sms_notes=1
+sms swiped: heads_up=1 sms_notes=0
+switch for Hide Android's own popups at 605 919
+switch on: heads_up=0 sms_notes=0
+second sms: heads_up=0 sms_notes=1
+switch for Notification popups at 605 410
+popups off: heads_up=1 sms_notes=0
+switch for Notification popups at 605 410
+popups on again: heads_up=1 sms_notes=0
