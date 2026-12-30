@@ -22,6 +22,7 @@ import android.view.ViewGroup;
 import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.*;
+import rikka.shizuku.Shizuku;
 
 /** Setup and settings, plus a preview that works before any permission is given. */
 public class MainActivity extends Activity implements PanelView.Host {
@@ -154,7 +155,7 @@ public class MainActivity extends Activity implements PanelView.Host {
             () -> open(Settings.ACTION_MANAGE_WRITE_SETTINGS, true));
         step(3, "Do Not Disturb", "Allow switching it on and off", done[2],
             () -> open(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS, false));
-        step(4, "Notifications and music", "Show them in the panel", done[3],
+        step(4, "Notifications and music", "Show them in the panel and as popups", done[3],
             () -> open(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, false));
         step(5, "Wi-Fi names and Bluetooth", "Android asks for location to show network names", done[4], () -> {
             java.util.List<String> wanted = new java.util.ArrayList<>();
@@ -171,12 +172,17 @@ public class MainActivity extends Activity implements PanelView.Host {
         panelStyle();
         if (prefs().getInt("mode", 0) != 2) swipeArea();
 
+        section("POPUPS");
+        popups();
+
         section("LOCK SCREEN");
         toggle("Panel on the lock screen", "Swipe down for controls, without notifications", "lock_panel", true);
 
         section("HELP");
         step(0, "Switch greyed out?", "Open app info, tap the three dots, then Allow restricted settings", false,
             () -> open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true));
+        step(0, "Hide your phone's own popups", "The Shizuku guide, or one command from a computer", false,
+            this::guide);
         scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.setBackgroundColor(back);
@@ -360,6 +366,112 @@ public class MainActivity extends Activity implements PanelView.Host {
         toggle.setOnCheckedChangeListener((b, on) -> prefs().edit().putBoolean(key, on).apply());
         row.addView(toggle);
         add(page, row, -1, -2, 8);
+    }
+
+    private void popups() {
+        LinearLayout row = row();
+        row.setBackground(shape(card, 22));
+        words(row, "Notification popups", "Quick Panel's own cards for new notifications");
+        Switch toggle = new Switch(this);
+        toggle.setChecked(prefs().getBoolean("popups", true));
+        toggle.setOnCheckedChangeListener((b, on) -> {
+            prefs().edit().putBoolean("popups", on).apply();
+            // never leave the phone with no popups at all
+            if (!on && SystemPopups.hidden(this)) hideSystemPopups(false);
+        });
+        row.addView(toggle);
+        add(page, row, -1, -2, 8);
+
+        choice("Popup style", "Attached joins the top and sides and covers Android's own banner. "
+            + "Floating suits you once Android's are hidden.", new String[]{"Attached", "Floating"},
+            prefs().getInt("popup_style", 0), i -> prefs().edit().putInt("popup_style", i).apply());
+
+        LinearLayout system = row();
+        system.setBackground(shape(card, 22));
+        words(system, "Hide Android's own popups", "Stops double banners. Needs a one-time permission");
+        Switch hide = new Switch(this);
+        hide.setChecked(SystemPopups.hidden(this));
+        hide.setOnCheckedChangeListener((b, on) -> hideSystemPopups(on));
+        system.addView(hide);
+        add(page, system, -1, -2, 8);
+
+        TextView test = add(page, text("Show a test popup", 14, ink, true), -1, dp(48), 8);
+        test.setGravity(Gravity.CENTER);
+        pressable(test, shape(card, 24), this::testPopup);
+    }
+
+    private void testPopup() {
+        if (!PanelService.on()) {
+            Toast.makeText(this, "Turn on the panel first (step 1)", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!prefs().getBoolean("popups", true)) {
+            Toast.makeText(this, "Turn on Notification popups first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Row sample = new Row("test");
+        sample.app = "Quick Panel";
+        sample.time = "now";
+        sample.title = "This is a popup";
+        sample.text = "Pull it down to open it out, swipe it sideways to dismiss it, or flick it up to hide it.";
+        sample.lines = Painter.countLines(sample.text);
+        sample.icon = Images.from(this, getApplicationInfo().loadIcon(getPackageManager()), 72);
+        sample.dismiss = () -> { };
+        sample.tap = () -> false;
+        PanelService.popup(sample);
+    }
+
+    private void hideSystemPopups(boolean hide) {
+        if (hide && !prefs().getBoolean("popups", true)) {
+            Toast.makeText(this, "Turn on Notification popups first", Toast.LENGTH_SHORT).show();
+        } else if (!SystemPopups.setHidden(this, hide)) {
+            guide();
+        }
+        // Shizuku runs the command a moment later
+        page.postDelayed(() -> { if (!previewing) build(false); }, 700);
+    }
+
+    /** How to give the one-time permission that hiding Android's popups needs. */
+    private void guide() {
+        String command = "adb shell pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS";
+        String steps = "You only do this once. The permission stays after a restart, even with Shizuku stopped.\n\n"
+            + "WITH SHIZUKU (no computer, Android 11 and newer)\n"
+            + "1. Install Shizuku from the Play Store.\n"
+            + "2. In your phone's settings, open About phone and tap Build number seven times. This turns on Developer options.\n"
+            + "3. Connect to Wi-Fi. In Developer options, turn on USB debugging and Wireless debugging.\n"
+            + "4. In Shizuku, tap Pairing. Then in Wireless debugging tap \"Pair device with pairing code\" "
+            + "and type that code into Shizuku's notification.\n"
+            + "5. Back in Shizuku, tap Start.\n"
+            + "6. Come back here, tap \"Allow Shizuku\" and accept.\n"
+            + "7. Turn on \"Hide Android's own popups\".\n\n"
+            + "WITH A COMPUTER INSTEAD\n"
+            + "Turn on USB debugging, connect the phone and run:\n" + command + "\n"
+            + "Then turn on the switch.\n\n"
+            + "On Oppo, Realme and OnePlus you may also need \"Disable permission monitoring\" in Developer options.\n\n"
+            + "If you skip all this, the Attached style still covers Android's banner.";
+        new AlertDialog.Builder(this).setTitle("Hide your phone's own popups")
+            .setMessage(steps)
+            .setPositiveButton("Allow Shizuku", (d, w) -> allowShizuku())
+            .setNeutralButton("Copy command", (d, w) -> {
+                getSystemService(android.content.ClipboardManager.class)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("adb", command));
+                Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("Close", null).show();
+    }
+
+    private void allowShizuku() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                Toast.makeText(this, "Start Shizuku first (steps 1 to 5)", Toast.LENGTH_LONG).show();
+            } else if (Controls.shizukuReady()) {
+                Toast.makeText(this, "Shizuku is allowed. Now flip the switch", Toast.LENGTH_LONG).show();
+            } else {
+                Shizuku.requestPermission(1);
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Update Shizuku, then try again", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void typeAccent() {

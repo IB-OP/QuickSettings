@@ -25,6 +25,15 @@ pub extern "system" fn Java_com_ibop_quickpanel_Native_mode(_e: JNIEnv, _c: JCla
     p.full_height = full_height;
 }
 
+/// Turns the engine into a single notification card; `inset` is the status bar height in dp.
+#[no_mangle]
+pub extern "system" fn Java_com_ibop_quickpanel_Native_popup(_e: JNIEnv, _c: JClass, h: jlong, attached: jboolean, inset: jfloat) {
+    let p = unsafe { panel(h) };
+    p.popup = true;
+    p.attached = attached != 0;
+    p.inset = inset;
+}
+
 /// True once the sheet is full screen, however it got there.
 #[no_mangle]
 pub extern "system" fn Java_com_ibop_quickpanel_Native_isFull(_e: JNIEnv, _c: JClass, h: jlong) -> jboolean {
