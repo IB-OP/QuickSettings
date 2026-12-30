@@ -176,3 +176,47 @@ fn every_frame_is_well_formed() {
         assert_eq!(i, c.len());
     }
 }
+
+fn popup(attached: bool) -> Panel {
+    let mut p = Panel::default();
+    p.popup = true;
+    p.attached = attached;
+    p.inset = 30.0;
+    p.set_rows(0, &[7], &[NOTE]);
+    settle(&mut p);
+    p
+}
+
+#[test]
+fn an_attached_popup_covers_the_status_bar_and_the_banner() {
+    let p = popup(true);
+    assert!(p.height() >= 198.0, "{}", p.height());
+    assert!(p.visible_rows()[0].1.y >= 30.0);
+    let f = popup(false);
+    assert!(f.height() < p.height() - 60.0);
+}
+
+#[test]
+fn a_popup_opens_hides_and_taps() {
+    for attached in [true, false] {
+        let mut p = popup(attached);
+        let (_, q) = p.visible_rows()[0];
+        assert_eq!(tap(&mut p, q.x + 100.0, q.y + 30.0), ROW);
+        assert_eq!(drag(&mut p, (q.x + 100.0, q.y + 60.0), (q.x + 102.0, q.y + 10.0)), CLOSE);
+        let before = p.height();
+        assert_eq!(drag(&mut p, (q.x + 100.0, q.y + 30.0), (q.x + 102.0, q.y + 90.0)), EXPANDED);
+        settle(&mut p);
+        assert!(p.height() > before + 50.0, "{} then {}", before, p.height());
+        let (_, q) = p.visible_rows()[0];
+        assert_eq!(tap(&mut p, q.x + 40.0, q.y + q.h - 20.0), ACTION);
+    }
+}
+
+#[test]
+fn a_popup_swiped_sideways_is_dismissed() {
+    let mut p = popup(false);
+    let (_, q) = p.visible_rows()[0];
+    drag(&mut p, (q.x + 100.0, q.y + 30.0), (q.x + 260.0, q.y + 32.0));
+    settle(&mut p);
+    assert_eq!(p.next_event(), DISMISS);
+}

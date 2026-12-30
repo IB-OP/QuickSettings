@@ -8,8 +8,8 @@ android {
         // Android 9 on purpose: newer targets may not switch Wi-Fi or Bluetooth themselves
         //noinspection ExpiredTargetSdkVersion
         targetSdk 28
-        versionCode 17
-        versionName '1.0'
+        versionCode 18
+        versionName '1.1'
         ndk { abiFilters(*((findProperty('abis') ?: 'arm64-v8a,armeabi-v7a').split(','))) }
     }
     // the same key as the earlier builds, so this installs over them
@@ -17,4 +17,9 @@ android {
     // lint refuses to build a release that targets Android 9, which is deliberate here
     lint { checkReleaseBuilds false }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+// only used to hide Android's own popups
+dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
 }

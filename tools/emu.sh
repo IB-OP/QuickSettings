@@ -1,9 +1,30 @@
 #!/bin/bash
-# Drives the app on an emulator shaped like a 720x1600 phone and keeps screenshots and logs.
+# Drives the popups on an emulator shaped like a 720x1600 phone and keeps screenshots and logs.
 mkdir -p out
 P=com.ibop.quickpanel
 shot() { sleep ${2:-2}; adb exec-out screencap -p > out/$1.png; }
-film() { adb shell screenrecord --time-limit 6 /sdcard/$1.mp4 & sleep 1.5; adb shell input tap $2 $3; wait; adb pull /sdcard/$1.mp4 out/$1.mp4 >/dev/null; }
+note() { echo "$1" >> out/states.txt; }
+state() { note "$1: heads_up=$(adb shell settings get global heads_up_notifications_enabled | tr -d '\r') sms_notes=$(adb shell dumpsys notification --noredact | grep -c 'NotificationRecord.*messaging')"; }
+# where a piece of text is on screen; reading it briefly unbinds the panel service, hence the wait
+find() {
+  adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb pull /sdcard/u.xml out/u.xml >/dev/null 2>&1
+  python3 -c '
+import re,sys,html
+for m in re.finditer(r"<node [^>]*>", open("out/u.xml").read()):
+    n=m.group(0); t=html.unescape(re.search(r" text=\"([^\"]*)\"",n).group(1))
+    if t.lower()==sys.argv[1].lower():
+        a,b,c,d=map(int,re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"",n).groups()); print((a+c)//2,(b+d)//2); break
+' "$1"
+}
+press() {
+  for i in 1 2 3 4 5 6 7; do
+    xy=$(find "$1")
+    if [ -n "$xy" ]; then y=${xy#* }; if [ $y -lt 1420 ]; then sleep 4; adb shell input tap $xy; return 0; fi; fi
+    adb shell input swipe 360 1200 360 700 500; sleep 1
+  done
+  note "NOT FOUND: $1"; return 1
+}
+app() { adb shell am start -n $P/.MainActivity >/dev/null; sleep 4; }
 adb shell wm size 720x1600; adb shell wm density 320
 adb install -g app/build/outputs/apk/release/*.apk
 adb shell appops set $P WRITE_SETTINGS allow
@@ -13,53 +34,52 @@ adb shell settings put secure enabled_accessibility_services $P/$P.PanelService
 adb shell settings put secure accessibility_enabled 1
 adb shell input keyevent 82
 adb logcat -c
-adb shell "cmd notification post -S bigtext -t 'Ali' a 'Are you coming tonight? We meet at seven near the park.'"
-adb shell "cmd notification post -t 'Download finished' b 'update.zip'"
-adb shell am start -n $P/.MainActivity; shot 01-app 6
+: > out/states.txt
+app
+press "Show a test popup"; shot 01-attached-test 2
+adb shell input swipe 300 130 300 300 250; shot 02-attached-open 2
+adb shell input swipe 300 160 300 20 150; shot 03-flicked-away 2
+# without the permission the switch explains itself
+press "Hide Android's own popups"; sleep 1
+xy=$(find "Hide Android's own popups"); adb shell input tap 620 ${xy#* }; shot 04-guide 3
+state "no permission"
+adb shell input keyevent 4; sleep 2
+# a real incoming message
 adb shell input keyevent 3; sleep 3
-adb shell input swipe 360 5 360 900 300; shot 02-panel 3
-adb shell input tap 652 353; shot 03-volumes
-adb shell input tap 652 353; sleep 2
-echo "airplane before $(adb shell settings get global airplane_mode_on)" > out/states.txt
-mark() { adb shell log -t QuickPanel "TEST $1"; }
-mark "press 1"; film 04-airplane 612 723
-sleep 10
-echo "after press 1: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
-shot 05-after-1 1
-for n in 2 3 4 5 6; do
-  mark "press $n"; adb shell input tap 612 723; sleep 14
-  echo "after press $n: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
-  shot 06-after-$n 1
-done
-# the home screen stays upright, so turn an app that rotates
+adb emu sms send 5551234 "Are you coming tonight? We meet at seven near the park."
+shot 05-sms-attached 3
+state "sms arrived"
+adb shell input swipe 150 130 650 140 200; shot 06-sms-swiped 3
+state "sms swiped"
+app
+press "Floating"; sleep 2
+press "Show a test popup"; shot 07-floating-test 2
+sleep 6; shot 08-timed-out 1
+adb shell pm grant $P android.permission.WRITE_SECURE_SETTINGS
+press "Hide Android's own popups"; sleep 1
+xy=$(find "Hide Android's own popups"); adb shell input tap 620 ${xy#* }; shot 09-hidden-on 3
+state "switch on"
+adb shell input keyevent 3; sleep 3
+adb emu sms send 5557777 "Second message, only our card should show."
+shot 10-sms-floating 3
+state "second sms"
+adb shell input tap 300 130; shot 11-after-tap 4
 adb shell input keyevent 3; sleep 2
-echo "location before $(adb shell settings get secure location_mode)" >> out/states.txt
-adb shell input swipe 360 5 360 900 300; sleep 3
-film 07-location 612 854
-echo "location after $(adb shell settings get secure location_mode)" >> out/states.txt
-shot 07-after-location
-adb shell input keyevent 4; adb shell input keyevent 3
-adb shell am start -a android.settings.SETTINGS; sleep 3
+app
+press "Notification popups"; xy=$(find "Notification popups"); adb shell input tap 620 ${xy#* }; shot 12-popups-off 3
+state "popups off"
+press "Attached" || true
+xy=$(find "Notification popups"); [ -n "$xy" ] && adb shell input tap 620 ${xy#* }; sleep 3
+adb shell am start -a android.settings.SETTINGS >/dev/null; sleep 3
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1
 sleep 6
-shot 08-app-landscape 1
-adb shell input swipe 800 5 800 600 300; shot 09-landscape 4
-adb shell input swipe 300 500 300 200 400; shot 10-landscape-left
-adb shell input swipe 1100 500 1100 200 400; shot 11-landscape-right
-focus() { echo "$1: $(adb shell dumpsys window | grep -m1 mCurrentFocus)" >> out/states.txt; }
-focus "behind before"
-film 13-landscape-airplane 640 384
-sleep 6
-echo "airplane after landscape press: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
-shot 14-landscape-after
-focus "behind after turning on"
-adb shell input tap 640 384; sleep 10
-echo "airplane after second landscape press: $(adb shell settings get global airplane_mode_on)" >> out/states.txt
-shot 15-landscape-off
-focus "behind after turning off"
-adb shell cmd uimode night yes; shot 12-landscape-dark 5
-adb logcat -d | grep -E "QuickPanel|FATAL|ANR in" | head -100 > out/log.txt
+adb emu sms send 5558888 "Landscape message."
+shot 13-landscape 3
+shot 14-landscape-later 7
+# the panel still opens, and lists notifications
+adb shell input swipe 800 5 800 600 300; shot 15-panel-landscape 4
+adb logcat -d | grep -E "QuickPanel|FATAL|ANR in" | head -80 > out/log.txt
 adb logcat -d | grep -A25 "FATAL EXCEPTION" | head -150 >> out/log.txt
-for v in out/*.mp4; do ffmpeg -v error -i $v -vf "fps=6,scale=180:-1,tile=8x5" -frames:v 1 ${v%.mp4}-frames.png || true; done
+rm -f out/u.xml
 true

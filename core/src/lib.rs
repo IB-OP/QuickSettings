@@ -238,6 +238,11 @@ fn ease(v: &mut f32, t: f32, dt: f32, speed: f32, slack: f32) -> bool {
 fn out_cubic(t: f32) -> f32 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) }
 
 pub struct Panel {
+    /// a single card for a new notification instead of the whole panel
+    pub popup: bool,
+    /// popup joined to the top and sides of the screen, `inset` being the status bar it covers
+    pub attached: bool,
+    pub inset: f32,
     /// covers the whole screen
     pub full: bool,
     /// landscape: controls on the left, music and notifications on the right
@@ -307,6 +312,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Panel {
         Panel {
+            popup: false, attached: false, inset: 0.0,
             full: false, wide: false, full_height: 860.0, view: ALL, mask: 0, levels: [0.5; 6], ring_muted: false, blurred: false,
             progress: 0.0, playing: false, has_media: false, dark: false, no_internet: false, has_ssid: false, accent: 0,
             max_height: 760.0, page: 0, detail_on: false, volumes: false, detail: 0, list_kind: 1, rows: [Vec::new(), Vec::new()],
@@ -375,8 +381,12 @@ impl Panel {
 
     pub fn width(&self) -> f32 { if self.wide { 780.0 } else { 390.0 } }
     /// Bottom of the fixed line with the time.
-    fn top(&self) -> f32 { if self.wide { 46.0 } else { 74.0 } }
-    fn footer(&self) -> f32 { if self.wide { 62.0 } else { 70.0 } }
+    fn top(&self) -> f32 {
+        if self.popup { 6.0 + if self.attached { self.inset } else { 0.0 } } else if self.wide { 46.0 } else { 74.0 }
+    }
+    fn footer(&self) -> f32 {
+        if self.popup { if self.attached { 22.0 } else { 4.0 } } else if self.wide { 62.0 } else { 70.0 }
+    }
     fn bottom(&self) -> f32 { (self.height() - self.footer()).max(self.top()) }
     /// Height of one slider with its name.
     fn block(&self) -> f32 { if self.wide { 62.0 } else { 74.0 } }
@@ -420,6 +430,7 @@ impl Panel {
     fn list(&self) -> usize { (self.detail != 0) as usize }
     /// Screen position of the first row of the list that is showing.
     fn list_start(&self) -> f32 {
+        if self.popup { return self.top(); }
         if self.detail != 0 { self.top() + DETAIL_HEAD - self.scroll[2] } else { self.top() + self.rows_top() - self.scroll[0] }
     }
     fn rows_height(&self, list: usize) -> f32 { self.rows[list].iter().map(|w| w.h + GAP).sum() }
@@ -441,6 +452,12 @@ impl Panel {
     }
     /// The sheet never grows past max_height, so part of the screen stays free.
     fn target_height(&self) -> f32 {
+        if self.popup {
+            let cards: f32 = self.rows[0].iter().filter(|w| w.gone == 0.0).map(|w| w.full_height() + GAP).sum();
+            let h = self.top() + cards + self.footer();
+            // joined to the edges it has to be tall enough to cover the system's own banner underneath
+            return if self.attached { h.max(self.inset + 168.0) } else { h };
+        }
         if self.full || self.wide { return self.full_height; }
         let region = if self.detail != 0 { 2 } else { 0 };
         (self.top() + self.content(region, true) + self.footer()).min(self.max_height)
@@ -569,7 +586,7 @@ impl Panel {
 
     /// The slider under a point, if it can be moved.
     fn slider_at(&self, x: f32, y: f32) -> Option<usize> {
-        if self.detail != 0 || y < self.top() || y > self.bottom() { return None; }
+        if self.popup || self.detail != 0 || y < self.top() || y > self.bottom() { return None; }
         let region = self.region(x);
         if !self.has_controls(region) { return None; }
         let (cx, cy) = (x - self.left(region), y - self.top() + self.scroll[region]);
@@ -578,7 +595,7 @@ impl Panel {
     }
 
     fn hit(&self, x: f32, y: f32) -> i32 {
-        if x < 0.0 || x > self.width() || y > self.height() { return CLOSE; }
+        if x < 0.0 || x > self.width() || y > self.height() { return if self.popup { NONE } else { CLOSE }; }
         if let Some((i, q)) = self.row_at(x, y) {
             let w = &self.rows[self.list()][i];
             if self.detail == 0 && !w.simple() {
@@ -591,6 +608,7 @@ impl Panel {
             }
             return ROW + i as i32;
         }
+        if self.popup { return NONE; }
         if y >= self.bottom() {
             if self.done_btn().has(x, y) { return if self.detail != 0 { DETAIL_DONE } else { DONE }; }
             if self.detail != 0 { return if self.more_btn().has(x, y) { DETAIL_MORE } else { NONE }; }
@@ -672,7 +690,12 @@ impl Panel {
                     self.pressed = None;
                     let region = self.region(self.start.0);
                     let inside = self.start.1 >= self.top() && self.start.1 <= self.bottom();
-                    self.drag = if dx.abs() > dy.abs() {
+                    self.drag = if self.popup {
+                        match self.rows[0].first() {
+                            Some(w) if dx.abs() > dy.abs() => Drag::Row(w.id),
+                            _ => Drag::Close,
+                        }
+                    } else if dx.abs() > dy.abs() {
                         let cy = self.start.1 - self.top() + self.scroll[region];
                         let paging = inside && self.has_controls(region) && self.detail == 0
                             && cy >= self.tile(WIDE).y - 4.0 && cy < self.tile(WIDE).y + 2.0 * self.pitch();
@@ -711,9 +734,10 @@ impl Panel {
                     Drag::Row(id) => {
                         let dt = (ms - self.last_ms).max(1) as f32 / 1000.0;
                         self.swipe_speed = self.swipe_speed * 0.3 + (x - self.last.0) / dt * 0.7;
+                        let popup = self.popup;
                         if let Some(w) = self.rows[0].iter_mut().find(|w| w.id == id) {
                             // one that cannot be cleared only gives a little, then springs back
-                            w.x = if w.flags & F_DISMISSIBLE != 0 { dx } else { dx * 0.15 };
+                            w.x = if popup || w.flags & F_DISMISSIBLE != 0 { dx } else { dx * 0.15 };
                         }
                         NONE
                     }
@@ -723,14 +747,14 @@ impl Panel {
                         self.page_pos = if p < 0.0 { p * 0.25 } else if p > 1.0 { 1.0 + (p - 1.0) * 0.25 } else { p };
                         NONE
                     }
-                    Drag::Close => {
+                    Drag::Close if !self.popup => {
                         // less the slack used to tell a swipe from a tap, so it does not jump
                         self.pull = (-dy - 9.0).max(0.0);
                         let dt = (ms - self.last_ms).max(1) as f32 / 1000.0;
                         self.pull_speed = self.pull_speed * 0.3 + (y - self.last.1) / dt * 0.7;
                         NONE
                     }
-                    Drag::Undecided => NONE,
+                    Drag::Close | Drag::Undecided => NONE,
                 };
                 self.last = (x, y);
                 self.last_ms = ms;
@@ -748,8 +772,9 @@ impl Panel {
                     Drag::Expand if dy > 70.0 => { self.full = true; EXPANDED_FULL }
                     Drag::Row(id) => {
                         let flick = ms - self.last_ms <= 100 && self.swipe_speed.abs() > 600.0 && dx.abs() > 30.0 && self.swipe_speed * dx > 0.0;
+                        let popup = self.popup;
                         if let Some(w) = self.rows[0].iter_mut().find(|w| w.id == id) {
-                            if w.flags & F_DISMISSIBLE != 0 && (dx.abs() > 100.0 || flick) { w.fling = dx.signum(); }
+                            if (popup || w.flags & F_DISMISSIBLE != 0) && (dx.abs() > 100.0 || flick) { w.fling = dx.signum(); }
                         }
                         NONE
                     }
@@ -762,8 +787,14 @@ impl Panel {
                         if ms - self.last_ms > 100 { self.velocity = 0.0; }
                         NONE
                     }
+                    // a popup is flicked up to hide it, pulled down to open it out
+                    Drag::Close if self.popup && dy < -20.0 => CLOSE,
+                    Drag::Close if self.popup && dy > 24.0 => match self.rows[0].first_mut() {
+                        Some(w) if w.expandable() && !w.open => { w.open = true; EXPANDED }
+                        _ => NONE,
+                    },
                     // flicked up, or carried far enough and not on its way back down
-                    Drag::Close if pull > 20.0 && dy.abs() > dx.abs()
+                    Drag::Close if !self.popup && pull > 20.0 && dy.abs() > dx.abs()
                         && (speed < -450.0 || (pull > (self.height() * 0.25).min(180.0) && speed < 150.0)) => CLOSE,
                     Drag::Undecided if !self.long_fired => match slider {
                         Some(i) => self.slide(i, x),
@@ -795,7 +826,7 @@ impl Panel {
             if let Some((i, _)) = self.row_at(x, y) {
                 let l = self.list();
                 self.rows[l][i].open = !self.rows[l][i].open;
-                if self.rows[l][i].open {
+                if self.rows[l][i].open && !self.popup {
                     // bring the whole card into view, without pushing its top out
                     let top = self.rows_top() + self.rows[l][..i].iter().map(|w| w.h + GAP).sum::<f32>();
                     let end = top + self.rows[l][i].full_height() + GAP;
@@ -869,6 +900,10 @@ impl Panel {
         let t = self.theme();
         let mut o = Out { v: Vec::with_capacity(1600), dx: 0.0, dy: 0.0, alpha: 1.0 };
         let (w, h) = (self.width(), self.height());
+        if self.popup {
+            self.draw_popup(&mut o, &t);
+            return o.v;
+        }
         // corners square off as the sheet reaches the bottom of the screen
         let radius = if self.full || self.wide { (self.full_height - h).clamp(0.0, 32.0) } else { 32.0 };
         o.rect(r(0.0, 0.0, w, h), [0.0, 0.0, radius, radius], t.back);
@@ -901,6 +936,33 @@ impl Panel {
         o.round(r(w / 2.0 - 36.0, h - 11.0, 72.0, 4.0), 2.0, alpha(t.text, 0.55));
         o.restore();
         o.v
+    }
+
+    /// The newest notification alone: a short sheet from the top edge, or a card floating under it.
+    fn draw_popup(&self, o: &mut Out, t: &Theme) {
+        let h = self.height();
+        if self.attached {
+            o.rect(r(0.0, 0.0, 390.0, h), [0.0, 0.0, 32.0, 32.0], t.back | 0xff00_0000);
+            o.round(r(390.0 / 2.0 - 36.0, h - 11.0, 72.0, 4.0), 2.0, alpha(t.text, 0.55));
+        }
+        let Some(w) = self.rows[0].first() else { return };
+        let q = r(16.0 + w.x, self.top(), 358.0, w.h);
+        o.alpha = 1.0 - (w.x.abs() / 420.0).min(1.0) * 0.7;
+        if !self.attached {
+            // a soft shadow lifts it off whatever is behind
+            for k in 1..4 {
+                let g = k as f32 * 2.0;
+                o.round(r(q.x - g, q.y - g + 3.0, q.w + 2.0 * g, q.h + 2.0 * g), 22.0 + g, 0x1400_0000);
+            }
+        }
+        self.draw_row(o, t, 0, 0, w, q);
+        if let Some((q, x, y, age, radius)) = self.ripple {
+            let k = age / 0.45;
+            let size = 20.0 + out_cubic(k) * q.w.max(q.h) * 1.4;
+            o.clip(q, radius);
+            o.round(r(x - size / 2.0, y - size / 2.0, size, size), size / 2.0, alpha(t.text, 0.16 * (1.0 - k)));
+            o.restore();
+        }
     }
 
     fn draw_header(&self, o: &mut Out, t: &Theme) {

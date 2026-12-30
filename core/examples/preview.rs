@@ -180,4 +180,18 @@ fn main() {
     l.set_rows(1, &[1, 2, 3], &[F_SIMPLE | F_HIGHLIGHT, F_SIMPLE, F_SIMPLE]);
     settle(&mut l);
     render(&l, &format!("{dir}/wifi"), &font, &icons);
+    for (name, attached, dark, open) in [("popup-attached", true, true, false), ("popup-floating", false, false, false), ("popup-open", true, false, true)] {
+        let mut p = Panel::default();
+        p.popup = true; p.attached = attached; p.inset = 30.0; p.dark = dark;
+        p.set_rows(0, &[1], &[note | F_PICTURE]);
+        settle(&mut p);
+        if open {
+            let (_, q) = p.visible_rows()[0];
+            p.touch(DOWN, 100.0, q.y + 30.0, 0);
+            p.touch(MOVE, 100.0, q.y + 90.0, 16);
+            p.touch(UP, 100.0, q.y + 90.0, 32);
+            settle(&mut p);
+        }
+        render(&p, &format!("{dir}/{name}"), &font, &icons);
+    }
 }

@@ -19,6 +19,8 @@ final class Row {
     int lines = 1;
     Tap tap;
     Runnable dismiss;
+    /** A call or alarm popup standing in for Android's: it stays up while it rings. */
+    boolean ringing;
 
     Row(String key) { this.key = key; }
 

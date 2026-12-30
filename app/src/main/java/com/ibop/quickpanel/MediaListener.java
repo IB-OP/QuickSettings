@@ -46,9 +46,35 @@ public class MediaListener extends NotificationListenerService {
         if (changed != null) main.post(changed);
     }
 
-    @Override public void onNotificationRemoved(StatusBarNotification n) { notifyChanged(); }
+    /** Keys that have popped up already, so updates to them stay quiet if the app asks for that. */
+    private final Set<String> alerted = new HashSet<>();
 
-    @Override public void onNotificationPosted(StatusBarNotification n) { notifyChanged(); }
+    @Override public void onNotificationRemoved(StatusBarNotification n) {
+        alerted.remove(n.getKey());
+        PanelService.popupGone(n.getKey());
+        notifyChanged();
+    }
+
+    @Override public void onNotificationPosted(StatusBarNotification n, RankingMap ranking) {
+        notifyChanged();
+        Notification note = n.getNotification();
+        boolean again = !alerted.add(n.getKey());
+        if (again && (note.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0) return;
+        // pop up only what Android itself would pop up. Calls and alarms stay with the system,
+        // unless its banners are switched off, when ours has to stand in
+        boolean ringing = Notification.CATEGORY_CALL.equals(note.category) || Notification.CATEGORY_ALARM.equals(note.category);
+        boolean standIn = ringing && SystemPopups.hidden(this);
+        if ((note.flags & Notification.FLAG_GROUP_SUMMARY) != 0 || getPackageName().equals(n.getPackageName())) return;
+        if (!standIn && (ringing || (note.flags & Notification.FLAG_ONGOING_EVENT) != 0)) return;
+        Ranking rank = new Ranking();
+        if (!ranking.getRanking(n.getKey(), rank)) return;
+        if (rank.getImportance() < NotificationManager.IMPORTANCE_HIGH || !rank.matchesInterruptionFilter()) return;
+        Row row = row(n);
+        if (row != null) {
+            row.ringing = standIn;
+            PanelService.popup(row);
+        }
+    }
 
     /** Newest first. Safe to call from a background thread. */
     static List<Row> rows() {

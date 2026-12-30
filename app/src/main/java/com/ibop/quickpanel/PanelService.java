@@ -14,10 +14,11 @@ import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
 
 /** Keeps an invisible strip over the status bar and pulls the panel down from it. */
-public class PanelService extends AccessibilityService implements PanelView.Host {
+public class PanelService extends AccessibilityService implements PanelView.Host, PopupView.Owner {
     private WindowManager windows;
     private View trigger;
     private PanelView panel;
+    private PopupView popup;
     private TileTapper tapper;
     private boolean blurred, covering;
     private static PanelService running;
@@ -29,6 +30,48 @@ public class PanelService extends AccessibilityService implements PanelView.Host
         if (s == null) return false;
         s.handler.post(() -> s.tapBehindCover(labels, notFound));
         return true;
+    }
+
+    static void popup(Row row) {
+        PanelService s = running;
+        if (s != null) s.handler.post(() -> s.showPopup(row));
+    }
+
+    static void popupGone(String key) {
+        PanelService s = running;
+        if (s != null) s.handler.post(() -> { if (s.popup != null && s.popup.row.key.equals(key)) s.popup.leave(); });
+    }
+
+    static boolean on() { return running != null; }
+
+    private void showPopup(Row row) {
+        android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+        if (!prefs.getBoolean("popups", true) || windows == null) return;
+        // never over the lock screen, and not while the panel already lists it
+        if (panel != null || getSystemService(KeyguardManager.class).isKeyguardLocked()
+                || !getSystemService(android.os.PowerManager.class).isInteractive()) return;
+        removePopup();
+        boolean attached = prefs.getInt("popup_style", 0) == 0;
+        popup = new PopupView(this, row, this, attached, statusBarHeight());
+        WindowManager.LayoutParams p = params(attached ? -1 : popup.startWidth(), popup.startHeight());
+        p.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        p.y = attached ? 0 : statusBarHeight();
+        windows.addView(popup, p);
+    }
+
+    private void removePopup() {
+        if (popup != null) { windows.removeView(popup); popup = null; }
+    }
+
+    @Override public void popupResize(PopupView view, int height) {
+        if (view != popup) return;
+        WindowManager.LayoutParams p = (WindowManager.LayoutParams) view.getLayoutParams();
+        p.height = height;
+        windows.updateViewLayout(view, p);
+    }
+
+    @Override public void popupDone(PopupView view) {
+        if (view == popup) removePopup();
     }
 
     private final SharedPreferences.OnSharedPreferenceChangeListener settings = (prefs, key) -> {
@@ -90,7 +133,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     }
 
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { removePanel(); }
+        @Override public void onReceive(Context context, Intent intent) { removePanel(); removePopup(); }
     };
 
     private WindowManager.LayoutParams params(int w, int h) {
@@ -179,6 +222,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
 
     private void show(int view) {
         removePanel();
+        removePopup();
         panel = new PanelView(this, this, view);
         panel.setProgress(0);
         WindowManager.LayoutParams p = params(-1, -1);
@@ -227,6 +271,8 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         // an open panel stays and lays itself out again, so rotating or going dark does not shut it
+        // a popup is sized for the old orientation
+        removePopup();
         if (trigger != null) resetTrigger();
     }
 
@@ -254,6 +300,7 @@ public class PanelService extends AccessibilityService implements PanelView.Host
     @Override public void onDestroy() {
         running = null;
         removePanel();
+        removePopup();
         if (trigger != null) {
             getSharedPreferences("panel", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(settings);
             unregisterReceiver(screenOff);

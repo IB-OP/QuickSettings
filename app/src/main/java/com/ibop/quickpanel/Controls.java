@@ -37,6 +37,8 @@ import android.provider.AlarmClock;
 import android.provider.Settings;
 import android.widget.Toast;
 import java.util.List;
+import java.lang.reflect.Method;
+import rikka.shizuku.Shizuku;
 
 /** The Android side of each tile. Tile numbers match LABELS in core/src/lib.rs. */
 final class Controls {
@@ -424,4 +426,23 @@ final class Controls {
     }
 
     void say(String text) { Toast.makeText(c, text, Toast.LENGTH_SHORT).show(); }
+
+    static boolean shizukuReady() {
+        try { return Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED; }
+        catch (Exception e) { return false; }
+    }
+
+    /** Runs a command with adb's rights, if Shizuku is running and has allowed us. */
+    static boolean shell(String command) {
+        try {
+            if (!shizukuReady()) return false;
+            Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+            m.setAccessible(true);
+            m.invoke(null, new String[]{"sh", "-c", command}, null, null);
+            return true;
+        } catch (Exception e) {
+            android.util.Log.w("QuickPanel", "Shizuku command failed", e);
+            return false;
+        }
+    }
 }

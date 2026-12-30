@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Quick Panel</string>
-    <string name="service_description">Shows the quick panel when you swipe down from the top of the screen. For switches that apps cannot flip, it opens your phone\'s quick settings behind the panel and taps the tile for you, taking a still picture of the screen to show meanwhile. The picture stays in memory and is never saved or sent.</string>
+    <string name="service_description">Shows the quick panel when you swipe down from the top of the screen, and popups for new notifications. For switches that apps cannot flip, it opens your phone\'s quick settings behind the panel and taps the tile for you, taking a still picture of the screen to show meanwhile. The picture stays in memory and is never saved or sent.</string>
 </resources>
