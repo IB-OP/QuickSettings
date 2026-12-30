@@ -24,6 +24,19 @@ press() {
   done
   note "NOT FOUND: $1"; return 1
 }
+flip() {
+  find "$1" >/dev/null
+  xy=$(python3 -c '
+import re,sys,html
+nodes=[]
+for m in re.finditer(r"<node [^>]*>", open("out/u.xml").read()):
+    n=m.group(0); b=list(map(int,re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"",n).groups()))
+    nodes.append((html.unescape(re.search(r" text=\"([^\"]*)\"",n).group(1)), "Switch" in n, b))
+top=next(b for t,s,b in nodes if t==sys.argv[1])[1]
+b=min((b for t,s,b in nodes if s), key=lambda b: abs((b[1]+b[3])/2-top-30)); print((b[0]+b[2])//2,(b[1]+b[3])//2)
+' "$1")
+  note "switch for $1 at $xy"; sleep 4; adb shell input tap $xy
+}
 app() { adb shell am start -n $P/.MainActivity >/dev/null; sleep 4; }
 adb shell wm size 720x1600; adb shell wm density 320
 adb install -g app/build/outputs/apk/release/*.apk
@@ -41,7 +54,7 @@ adb shell input swipe 300 130 300 300 250; shot 02-attached-open 2
 adb shell input swipe 300 160 300 20 150; shot 03-flicked-away 2
 # without the permission the switch explains itself
 press "Hide Android's own popups"; sleep 1
-xy=$(find "Hide Android's own popups"); adb shell input tap 620 ${xy#* }; shot 04-guide 3
+flip "Hide Android's own popups"; shot 04-guide 3
 state "no permission"
 adb shell input keyevent 4; sleep 2
 # a real incoming message
@@ -57,7 +70,7 @@ press "Show a test popup"; shot 07-floating-test 2
 sleep 6; shot 08-timed-out 1
 adb shell pm grant $P android.permission.WRITE_SECURE_SETTINGS
 press "Hide Android's own popups"; sleep 1
-xy=$(find "Hide Android's own popups"); adb shell input tap 620 ${xy#* }; shot 09-hidden-on 3
+flip "Hide Android's own popups"; shot 09-hidden-on 3
 state "switch on"
 adb shell input keyevent 3; sleep 3
 adb emu sms send 5557777 "Second message, only our card should show."
@@ -66,10 +79,11 @@ state "second sms"
 adb shell input tap 300 130; shot 11-after-tap 4
 adb shell input keyevent 3; sleep 2
 app
-press "Notification popups"; xy=$(find "Notification popups"); adb shell input tap 620 ${xy#* }; shot 12-popups-off 3
+press "Notification popups"; flip "Notification popups"; shot 12-popups-off 3
 state "popups off"
 press "Attached" || true
-xy=$(find "Notification popups"); [ -n "$xy" ] && adb shell input tap 620 ${xy#* }; sleep 3
+flip "Notification popups"; sleep 3
+state "popups on again"
 adb shell am start -a android.settings.SETTINGS >/dev/null; sleep 3
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1

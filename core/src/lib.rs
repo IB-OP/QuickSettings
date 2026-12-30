@@ -243,6 +243,8 @@ pub struct Panel {
     /// popup joined to the top and sides of the screen, `inset` being the status bar it covers
     pub attached: bool,
     pub inset: f32,
+    /// how wide the popup's window is; more than 390 on a phone on its side
+    pub popup_width: f32,
     /// covers the whole screen
     pub full: bool,
     /// landscape: controls on the left, music and notifications on the right
@@ -312,7 +314,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Panel {
         Panel {
-            popup: false, attached: false, inset: 0.0,
+            popup: false, attached: false, inset: 0.0, popup_width: 390.0,
             full: false, wide: false, full_height: 860.0, view: ALL, mask: 0, levels: [0.5; 6], ring_muted: false, blurred: false,
             progress: 0.0, playing: false, has_media: false, dark: false, no_internet: false, has_ssid: false, accent: 0,
             max_height: 760.0, page: 0, detail_on: false, volumes: false, detail: 0, list_kind: 1, rows: [Vec::new(), Vec::new()],
@@ -379,7 +381,9 @@ impl Panel {
 
     // ---- where things are
 
-    pub fn width(&self) -> f32 { if self.wide { 780.0 } else { 390.0 } }
+    pub fn width(&self) -> f32 {
+        if self.popup { self.popup_width.max(390.0) } else if self.wide { 780.0 } else { 390.0 }
+    }
     /// Bottom of the fixed line with the time.
     fn top(&self) -> f32 {
         if self.popup { 6.0 + if self.attached { self.inset } else { 0.0 } } else if self.wide { 46.0 } else { 74.0 }
@@ -456,7 +460,9 @@ impl Panel {
             let cards: f32 = self.rows[0].iter().filter(|w| w.gone == 0.0).map(|w| w.full_height() + GAP).sum();
             let h = self.top() + cards + self.footer();
             // joined to the edges it has to be tall enough to cover the system's own banner underneath
-            return if self.attached { h.max(self.inset + 168.0) } else { h };
+            // Android's banner is a little taller, in our units, on a phone on its side
+            let least = self.inset + if self.width() > 390.0 { 196.0 } else { 168.0 };
+            return if self.attached { h.max(least) } else { h };
         }
         if self.full || self.wide { return self.full_height; }
         let region = if self.detail != 0 { 2 } else { 0 };
@@ -469,7 +475,7 @@ impl Panel {
     pub fn visible_rows(&self) -> Vec<(usize, R)> {
         if self.detail == 0 && self.view == CONTROLS { return Vec::new(); }
         let (top, bottom) = (self.top(), self.bottom());
-        let x = self.left(if self.detail != 0 { 2 } else { 0 }) + 16.0;
+        let x = if self.popup { (self.width() - 358.0) / 2.0 } else { self.left(if self.detail != 0 { 2 } else { 0 }) + 16.0 };
         let mut y = self.list_start();
         let mut out = Vec::new();
         for (i, w) in self.rows[self.list()].iter().enumerate() {
@@ -942,11 +948,11 @@ impl Panel {
     fn draw_popup(&self, o: &mut Out, t: &Theme) {
         let h = self.height();
         if self.attached {
-            o.rect(r(0.0, 0.0, 390.0, h), [0.0, 0.0, 32.0, 32.0], t.back | 0xff00_0000);
-            o.round(r(390.0 / 2.0 - 36.0, h - 11.0, 72.0, 4.0), 2.0, alpha(t.text, 0.55));
+            o.rect(r(0.0, 0.0, self.width(), h), [0.0, 0.0, 32.0, 32.0], t.back | 0xff00_0000);
+            o.round(r(self.width() / 2.0 - 36.0, h - 11.0, 72.0, 4.0), 2.0, alpha(t.text, 0.55));
         }
         let Some(w) = self.rows[0].first() else { return };
-        let q = r(16.0 + w.x, self.top(), 358.0, w.h);
+        let q = r((self.width() - 358.0) / 2.0 + w.x, self.top(), 358.0, w.h);
         o.alpha = 1.0 - (w.x.abs() / 420.0).min(1.0) * 0.7;
         if !self.attached {
             // a soft shadow lifts it off whatever is behind
