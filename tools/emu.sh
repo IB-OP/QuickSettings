@@ -39,7 +39,7 @@ b=min((b for t,s,b in nodes if s), key=lambda b: abs((b[1]+b[3])/2-top-30)); pri
 }
 app() { adb shell am start -n $P/.MainActivity >/dev/null; sleep 4; }
 adb shell wm size 720x1600; adb shell wm density 320
-adb install -g app/build/outputs/apk/release/*.apk
+adb install app/build/outputs/apk/release/*.apk
 adb shell appops set $P WRITE_SETTINGS allow
 adb shell cmd notification allow_dnd $P
 adb shell cmd notification allow_listener $P/$P.MediaListener
